@@ -35,6 +35,7 @@ struct Canvas {
 
 enum class Shortcut { AltGrave, F6, F7, F9, F10 };
 enum class TextKey { Left, Right, Home, End, EraseBefore, EraseAfter, SelectAll, Paste };
+enum class PanelKey { Next, Previous, Activate, Left, Right, Up, Down, Back };
 enum class Sound { Move, SwitchOn, SwitchOff };
 
 class Panel {
@@ -61,6 +62,7 @@ public:
     void Draw(const Canvas& canvas, float width, float height, Point mouse);
     // Returns false when the close button was clicked.
     bool Pointer(Point mouse, bool pressed = true);
+    bool Key(PanelKey key); // False requests closing the panel.
     void Wheel(Point mouse, int direction);
     void CancelDrag() { drag_ = -1; }
     void Character(wchar_t character);
@@ -84,12 +86,13 @@ private:
     struct Row {
         uint32_t type{};
         std::string id;
-        std::wstring label, description, button, text;
+        std::wstring label, description, button, text, unit;
         double value{}, minimum{}, maximum{}, step{};
         std::vector<std::wstring> choices;
         std::vector<Button> buttons;
         uint32_t textLimit{}, inputFlags{};
         bool disabled{};
+        bool paired{}, pairStart{};
         float Height() const;
         bool Actionable() const;
     };
@@ -98,12 +101,19 @@ private:
         std::string group;
         int page;  // -1 for a category.
     };
-    enum class Target { Close, Nav, Row, Button, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
+    enum class Target { Close, Settings, Nav, Row, Button, Step, Segment, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
     struct Hit { Rect rect; Target target; int index; size_t button{}; };
+    struct Focus {
+        Target target;
+        int index{};
+        size_t button{};
+        bool operator==(const Focus&) const = default;
+    };
 
     static void BuildSettings(void* data, const FmpWriter* writer);
     static void ChangeSetting(void* data, const FmpEvent* event);
     static FmpResult AddRow(void* context, const FmpRow* row);
+    static FmpResult AddPair(void* context, const FmpRow* left, const FmpRow* right);
     void SaveSettings() const;
     void LoadLocales(const std::wstring& directory);
     void ApplyLanguage();
@@ -115,6 +125,9 @@ private:
     int Find(const char* mod, const char* id) const;
     bool HasControlId(std::string_view id) const;
     void SelectIndex(int index);
+    bool IsSettings(int index) const;
+    void ToggleSettings();
+    float BackgroundAlpha() const;
     void RebuildNav();
     void RebuildRows();
     void DrawNavigation(const Canvas& c, Point mouse);
@@ -128,6 +141,10 @@ private:
     void Play(Sound sound) const;
     void ActivateNav(int index);
     void ActivateRow(int index);
+    void Adjust(int index, int direction);
+    std::vector<Focus> FocusOrder() const;
+    void MoveFocus(int direction);
+    bool Focused(Target target, int index = 0, size_t button = 0) const;
     void Dispatch(int index, double value, const wchar_t* text = nullptr);
     void Dispatch(uint32_t type, std::string id, double value, const wchar_t* text);
     void BeginInput(int index);
@@ -136,6 +153,9 @@ private:
     void RevealNav(int index);
     double SliderValue(const Row& row, float x) const;
     int LastFirstRow() const;
+    int PreviousLine(int index) const;
+    int NextLine(int index) const;
+    float LineHeight(int index) const;
 
     std::wstring config_, gameLanguage_ = L"en", language_ = L"en";
     std::string localeCode_ = "en", languageOverride_;
@@ -147,16 +167,20 @@ private:
     std::vector<Hit> hits_;
     std::optional<Point> lastPointer_;
     std::optional<std::tuple<Target, int, size_t>> hovered_;
+    std::optional<Focus> focus_;
+    bool keyboardFocus_{};
     void (*playSound_)(Sound){};
     Rect frame_{}, navArea_{}, bodyArea_{}, sliderTrack_{};
     float scale_ = 1.0f;
     int current_ = -1, navFirst_ = 0, rowFirst_ = 0;
-    int picker_ = -1, optionFirst_ = 0, drag_ = -1;
+    int returnPage_ = -1, returnRow_ = 0, returnNav_ = 0;
+    int picker_ = -1, optionFirst_ = 0, optionCursor_ = 0, drag_ = -1;
     int edit_ = -1;
     size_t caret_{};
     bool selection_ = false;
     std::wstring edited_;
     Shortcut shortcut_ = Shortcut::AltGrave;
+    int transparency_ = 0;
     double dragValue_{};
     bool navDirty_ = true, dirty_ = true, building_ = false;
     bool dim_ = true, highContrast_ = false, failed_ = false;

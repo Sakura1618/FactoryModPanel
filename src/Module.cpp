@@ -344,6 +344,14 @@ bool HandleWindowKey(int32_t code, uint32_t event) {
     if (capturedShortcut == code) return true;
     if (!opened) return false;
 
+    using Fmp::PanelKey;
+    if (code == VK_ESCAPE || code == VK_RETURN) {
+        if (event == Pressed && !panel.Key(code == VK_ESCAPE ? PanelKey::Back : PanelKey::Activate)) {
+            capturedShortcut = code;
+            Close();
+        }
+        return true;
+    }
     if (panel.IsEditing() && !AltDown()) {
         using Fmp::TextKey;
         const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -356,6 +364,15 @@ bool HandleWindowKey(int32_t code, uint32_t event) {
         case VK_DELETE: panel.EditInput(TextKey::EraseAfter); break;
         case 'A': if (control && event == Pressed) panel.EditInput(TextKey::SelectAll); break;
         case 'V': if (control && event == Pressed) panel.EditInput(TextKey::Paste); break;
+        default: break;
+        }
+    } else if (!AltDown()) {
+        switch (code) {
+        case VK_TAB: panel.Key(GetKeyState(VK_SHIFT) & 0x8000 ? PanelKey::Previous : PanelKey::Next); break;
+        case VK_LEFT: panel.Key(PanelKey::Left); break;
+        case VK_RIGHT: panel.Key(PanelKey::Right); break;
+        case VK_UP: panel.Key(PanelKey::Up); break;
+        case VK_DOWN: panel.Key(PanelKey::Down); break;
         default: break;
         }
     }
@@ -648,6 +665,8 @@ const FmpApi ApiV1{FMP_API_V1_SIZE, FMP_API_V1, Register, Unregister, Refresh, O
                    Language, nullptr};
 const FmpApi ApiV2{sizeof(FmpApi), FMP_API_V2, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen,
                    Language, SetBlocked};
+const FmpApi ApiV3{sizeof(FmpApi), FMP_API_V3, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen,
+                   Language, SetBlocked};
 
 template <class T>
 bool Hook(T& original, T detour, void*& target) {
@@ -750,7 +769,7 @@ void Start() {
         return;
     }
     ready = true;
-    Log(L"FactoryModPanel ready. API versions 1 and 2.");
+    Log(L"FactoryModPanel ready. API versions 1, 2 and 3.");
 }
 
 class Module final : public Unreal::ModuleInterface {
@@ -763,6 +782,7 @@ extern "C" __declspec(dllexport) const FmpApi* FactoryModPanel_GetApi(uint32_t v
     if (Available() != FMP_OK) return nullptr;
     if (version == FMP_API_V1) return &ApiV1;
     if (version == FMP_API_V2) return &ApiV2;
+    if (version == FMP_API_V3) return &ApiV3;
     return nullptr;
 }
 

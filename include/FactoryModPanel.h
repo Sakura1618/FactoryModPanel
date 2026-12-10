@@ -9,6 +9,7 @@ extern "C" {
 
 #define FMP_API_V1 1u
 #define FMP_API_V2 2u
+#define FMP_API_V3 3u
 #define FMP_GET_API_SYMBOL "FactoryModPanel_GetApi"
 #define FMP_WINDOWS_MODULE L"FactoryGameSteam-FactoryModPanel-Win64-Shipping.dll"
 
@@ -22,7 +23,9 @@ typedef enum FmpRowType {
     FMP_CHOICE = 5,
     FMP_INPUT = 6,                  // API v2, inline single-line text input.
     FMP_PROGRESS = 7,               // API v2, read-only value in [0, 1].
-    FMP_BUTTON_ROW = 8              // Panel 0.1.7+, independent buttons on one line.
+    FMP_BUTTON_ROW = 8,             // Panel 0.1.7+, independent buttons on one line.
+    FMP_STEPPER = 9,                // API v3, decrement/increment a stepped numeric value.
+    FMP_SEGMENTED = 10              // API v3, two to four directly selectable options.
 } FmpRowType;
 
 typedef enum FmpInputFlags {
@@ -52,11 +55,11 @@ typedef struct FmpRow {
     const wchar_t* label;
     const wchar_t* description;    // Optional.
     const wchar_t* button_text;    // Optional for buttons.
-    double value;                  // Toggle: 0/1. Choice: zero-based index. Slider: current value.
-    double minimum;                // Slider only.
+    double value;                  // Toggle: 0/1. Choice/segmented: zero-based index. Slider/stepper: number.
+    double minimum;                // Numeric range for sliders and steppers.
     double maximum;
     double step;                   // Positive; used by both pointer and keyboard.
-    const wchar_t* const* choices; // Choice only.
+    const wchar_t* const* choices; // Choice or segmented selector.
     uint32_t choice_count;
     int32_t disabled;
     const wchar_t* text;            // Input value, or progress value label. API v2.
@@ -64,6 +67,7 @@ typedef struct FmpRow {
     uint32_t input_flags;           // FmpInputFlags.
     const FmpButton* buttons;       // Button row only. Copied by FmpWriter.add.
     uint32_t button_count;          // Button row only, 2 to 4 buttons.
+    const wchar_t* unit;            // API v3, optional slider/stepper suffix, e.g. L"%" or L" s".
 } FmpRow;
 
 typedef struct FmpWriter {
@@ -71,6 +75,9 @@ typedef struct FmpWriter {
     void* context;
     FmpResult (*add)(void* context, const FmpRow* row);
     const wchar_t* language;       // Effective panel language (e.g. zh-Hans or en), valid during build.
+    // API v3. Adds two equal-width controls together, or neither if validation fails.
+    // Sections and button rows are full-width only. Both controls share the page ID space.
+    FmpResult (*add_pair)(void* context, const FmpRow* left, const FmpRow* right);
 } FmpWriter;
 
 typedef struct FmpEvent {
