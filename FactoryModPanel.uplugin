@@ -5,7 +5,7 @@
   "SemVersion": "0.1.9",
   "GameVersion": "523335",
   "FriendlyName": "Factory Mod Panel",
-  "Description": "Shared in-game sidebar and controls for Satisfactory mods.",
+  "Description": "Open a polished in-game panel with one shortcut and edit all standard mod settings from the game's Mods menu.",
   "Category": "Library",
   "CreatedBy": "Factory Mod Panel contributors",
   "CanContainContent": false,

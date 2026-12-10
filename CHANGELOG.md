@@ -2,7 +2,13 @@
 
 This log includes local development builds of Factory Mod Panel.
 
-## Unreleased
+## 0.1.9
+
+- Build the panel and optional example as Unreal modules using the SML starter project and Alpakit. The Windows release target includes separate Steam and Epic binaries.
+- Use the public game interaction widget stack, Slate input and painting, and SML configuration widgets. Remove the standalone hook library, Steam binary profiles and runtime symbol lookups.
+- Preserve the C API v1–v3 layouts and the public entry point. UBT consumers link the panel module. The example's version is 0.1.3.
+- Include a source archive and SHA-256 receipt alongside verified release packages.
+- Put one-shortcut access to the game’s standard mod settings at the center of the in-game description and documentation.
 
 ## 0.1.8
 
