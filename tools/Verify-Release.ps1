@@ -37,6 +37,9 @@ try {
     if ($packaged.SemVersion -ne $source.SemVersion -or $packaged.GameVersion -ne $source.GameVersion) {
         throw "The staged descriptor does not match the source version."
     }
+    if ($packaged.Description -cne $source.Description) {
+        throw "The staged description does not match $name.uplugin."
+    }
     if ($packaged.Version -ne [int]($packaged.SemVersion.Split('.')[0])) {
         throw 'SMR requires Version to equal the SemVersion major number.'
     }
