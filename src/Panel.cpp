@@ -21,7 +21,7 @@ constexpr float ButtonGap = 8, GroupButtonWidth = 120;
 constexpr int MaxOptionsVisible = 7;
 // Warm neutrals with a single accent, following the SFUIKit orange-grey palette.
 constexpr uint32_t Shadow = 0x0b0a09, Edge = 0x5b5146;
-constexpr uint32_t Header = 0x2c2925, Side = 0x1d1b18, Body = 0x262320, Footer = 0x1f1d1a;
+constexpr uint32_t Header = 0x2c2925, Side = 0x1d1b18, Body = PanelBodyColor, Footer = 0x1f1d1a;
 constexpr uint32_t Line = 0x413b34, LineSoft = 0x332f2a;
 constexpr uint32_t Card = 0x2f2b27, CardHover = 0x3a342d, CardFocus = 0x423b32, CardOff = 0x292623;
 constexpr uint32_t Quiet = 0x211f1c, QuietBar = 0x4d463d, Field = 0x1b1917;
@@ -47,6 +47,8 @@ struct DefaultText { const char* key; const wchar_t* value; };
 constexpr DefaultText Defaults[] = {
     {"panel.title", L"Mod Panel"},
     {"nav.categories", L"Categories"},
+    {"sml.category", L"Mod configurations"},
+    {"sml.description", L"Settings from the game's Mods menu."},
     {"footer.scroll", L"Scroll with the mouse wheel"},
     {"input.paste", L"Paste"},
     {"input.clear", L"Clear"},
@@ -464,6 +466,12 @@ void Panel::ApplyLanguage() {
 }
 
 void Panel::UpdateSettingsPage() {
+    for (auto& item : pages_) {
+        if (!item.build) {
+            item.category = Text("sml.category");
+            item.description = Text("sml.description");
+        }
+    }
     const int settings = Find("FactoryModPanel", "display");
     if (settings < 0) return;
     Page& page = pages_[settings];
@@ -671,6 +679,7 @@ FmpResult Panel::Register(const FmpPage* page) {
         !ValidId(page->category_id) || !page->category || !*page->category || !page->title || !*page->title ||
         !page->build) return FMP_INVALID_ARGUMENT;
     if (Find(page->mod_id, page->page_id) >= 0) return FMP_ALREADY_REGISTERED;
+    if (std::strcmp(page->mod_id, "FactoryModPanel.SML") == 0) return FMP_INVALID_ARGUMENT;
     const auto title = CopyText(page->title, 100);
     const auto category = CopyText(page->category, 85);
     for (const Page& existing : pages_) {
@@ -740,12 +749,47 @@ void Panel::SelectIndex(int index) {
         returnNav_ = navFirst_;
     }
     current_ = index;
+    editorFailed_ = false;
     if (current_ >= 0) folded_.erase(pages_[current_].group);
     rowFirst_ = 0;
     picker_ = drag_ = -1;
     focus_.reset();
     hits_.clear();
     navDirty_ = dirty_ = true;
+}
+
+void Panel::SetStandardPages(const std::vector<std::pair<std::string, std::wstring>>& mods) {
+    constexpr const char* owner = "FactoryModPanel.SML";
+    for (int i = static_cast<int>(pages_.size()) - 1; i >= 0; --i) {
+        if (!pages_[i].build && std::none_of(mods.begin(), mods.end(),
+            [&](const auto& mod) { return mod.first == pages_[i].id; })) {
+            const auto id = pages_[i].id;
+            Unregister(owner, id.c_str());
+        }
+    }
+    for (const auto& [id, name] : mods) {
+        const int existing = Find(owner, id.c_str());
+        if (existing >= 0) {
+            if (pages_[existing].title != name) {
+                pages_[existing].title = name;
+                navDirty_ = true;
+            }
+        } else if (ValidId(id.c_str())) {
+            pages_.push_back({owner, id, "FactoryModPanel.standard", Text("sml.category"), name,
+                              Text("sml.description"), 10000, 0, nullptr, nullptr, nullptr});
+            navDirty_ = true;
+        }
+    }
+}
+
+std::string_view Panel::StandardMod() const {
+    if (current_ < 0 || pages_[current_].build) return {};
+    return pages_[current_].id;
+}
+
+Rect Panel::EditorBounds() const {
+    return {frame_.x + bodyArea_.x * scale_, frame_.y + bodyArea_.y * scale_,
+            bodyArea_.w * scale_, bodyArea_.h * scale_};
 }
 
 bool Panel::IsSettings(int index) const {
@@ -954,7 +998,7 @@ void Panel::RebuildRows() {
         focus_.reset();
     }
     rows_.clear();
-    if (current_ < 0) { rowFirst_ = 0; return; }
+    if (current_ < 0 || !pages_[current_].build) { rowFirst_ = 0; return; }
 
     const Page& page = pages_[current_];
     const FmpWriter writer{sizeof(FmpWriter), this, AddRow, language_.c_str(), AddPair};
@@ -1008,7 +1052,17 @@ void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
         Fill(c, {1, 66, Width - 2, 570}, Body, alpha);
     } else {
         Fill(c, {1, 66, Sidebar - 1, 570}, Side, alpha);
-        Fill(c, {Sidebar, 66, Width - Sidebar - 1, 570}, Body, alpha);
+        if (StandardMod().empty() || editorFailed_) {
+            Fill(c, {Sidebar, 66, Width - Sidebar - 1, 570}, Body, alpha);
+        } else {
+            // Slate paints the editor background above the game's reticle at the same opacity.
+            const float bottom = bodyArea_.y + bodyArea_.h;
+            const float right = bodyArea_.x + bodyArea_.w;
+            Fill(c, {Sidebar, 66, Width - Sidebar - 1, bodyArea_.y - 66}, Body, alpha);
+            Fill(c, {Sidebar, bottom, Width - Sidebar - 1, 636 - bottom}, Body, alpha);
+            Fill(c, {Sidebar, bodyArea_.y, bodyArea_.x - Sidebar, bodyArea_.h}, Body, alpha);
+            Fill(c, {right, bodyArea_.y, Width - right - 1, bodyArea_.h}, Body, alpha);
+        }
         Fill(c, {Sidebar - 1, 66, 1, 570}, Line);
     }
     Cut(c, {1, 636, Width - 2, 43}, 13, Footer, alpha, BottomRight);
@@ -1171,7 +1225,7 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
     const Page& page = pages_[current_];
     const bool settings = IsSettings(current_);
     if (!settings) {
-        const std::wstring owner = Widen(page.mod);
+        const std::wstring owner = Widen(page.build ? page.mod : page.id);
         Fill(c, {left, 93, 4, 4}, Orange);
         const float chip = std::min(TextWidth(c, owner, 12) + 22, bodyArea_.w * 0.4f);
         Label(c, {left + 12, 82, bodyArea_.w - chip - 24, 26}, page.category, 14, Muted);
@@ -1182,8 +1236,9 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
     Label(c, {left, bodyArea_.y - 36, bodyArea_.w, 24}, page.description, 15, Muted);
     Fill(c, {left, bodyArea_.y - 8, bodyArea_.w, 1}, Line);
     Fill(c, {left, bodyArea_.y - 9, 64, 2}, Orange);
+    if (!page.build && !editorFailed_) return;
     if (rows_.empty()) {
-        const wchar_t* message = Text(failed_ ? "page.failed" : "page.empty");
+        const wchar_t* message = Text(failed_ || editorFailed_ ? "page.failed" : "page.empty");
         EmptyGlyph(c, {center, bodyArea_.y + 56}, failed_ ? Orange : Faint);
         Label(c, {left, bodyArea_.y + 116, bodyArea_.w, 30}, message, 17, Muted, Align::Center);
         return;

@@ -32,6 +32,7 @@ struct Canvas {
     void (*text)(void*, Point, std::wstring_view, float size, uint32_t rgb);
     Point (*measure)(void*, std::wstring_view, float size);
 };
+inline constexpr uint32_t PanelBodyColor = 0x262320;
 
 enum class Shortcut { AltGrave, F6, F7, F9, F10 };
 enum class TextKey { Left, Right, Home, End, EraseBefore, EraseAfter, SelectAll, Paste };
@@ -63,6 +64,11 @@ public:
     // Returns false when the close button was clicked.
     bool Pointer(Point mouse, bool pressed = true);
     bool Key(PanelKey key); // False requests closing the panel.
+    void SetStandardPages(const std::vector<std::pair<std::string, std::wstring>>& mods);
+    std::string_view StandardMod() const;
+    Rect EditorBounds() const;
+    float BackgroundAlpha() const;
+    void SetEditorFailed(bool failed) { editorFailed_ = failed; }
     void Wheel(Point mouse, int direction);
     void CancelDrag() { drag_ = -1; }
     void Character(wchar_t character);
@@ -127,7 +133,6 @@ private:
     void SelectIndex(int index);
     bool IsSettings(int index) const;
     void ToggleSettings();
-    float BackgroundAlpha() const;
     void RebuildNav();
     void RebuildRows();
     void DrawNavigation(const Canvas& c, Point mouse);
@@ -183,6 +188,6 @@ private:
     int transparency_ = 0;
     double dragValue_{};
     bool navDirty_ = true, dirty_ = true, building_ = false;
-    bool dim_ = true, highContrast_ = false, failed_ = false;
+    bool dim_ = true, highContrast_ = false, failed_ = false, editorFailed_ = false;
 };
 }

@@ -1,4 +1,5 @@
 #include "Panel.h"
+#include "SmlSettings.h"
 #include "UnrealModule.h"
 #include "GameBindings.h"
 #include <MinHook.h>
@@ -15,7 +16,7 @@
 namespace {
 using Fmp::Point;
 
-struct LinearColor { float r, g, b, a; };
+using LinearColor = SmlSettings::Color;
 struct Vector2 { double x{}, y{}; };
 struct FStringLayout { const wchar_t* data; int32_t num, capacity; };
 struct WideView { const wchar_t* data; int32_t count; };
@@ -110,6 +111,8 @@ Point mouseScale{1, 1};
 std::array<uint8_t, 3> mouseSettings{};
 std::array<void*, 13> hooks{};
 uint32_t altKeys{}, capturedMouse{};
+uint32_t editorMouse{};
+bool editorFocus{};
 int32_t capturedShortcut{};
 float wheelRemainder{};
 
@@ -273,26 +276,35 @@ bool CanOpen() {
            !ue.showCursor(currentController) && !HasGameModal();
 }
 
-void Open() {
-    mouseSettings = {Read<uint8_t>(currentViewport, Game::ViewportCaptureMode),
-                     Read<uint8_t>(currentViewport, Game::ViewportHideCursorOnCapture),
-                     Read<uint8_t>(currentViewport, Game::ViewportLockMode)};
-    panel.SetLanguage(TakeString(ue.getLanguage));
-    PrepareUiAudio();
-    panel.OnOpen();
-    opened = true;
-    wheelRemainder = 0;
+void CapturePanelInput() {
     ue.setCursor(currentController, true);
     ue.setUiMode(currentController, nullptr, 0, false, true);
     if (void* application = Read<void*>(ue.slateApplication, 0)) {
         ue.focusGameViewport(application, 0, FocusSetDirectly);
     }
+}
+
+void Open() {
+    mouseSettings = {Read<uint8_t>(currentViewport, Game::ViewportCaptureMode),
+                     Read<uint8_t>(currentViewport, Game::ViewportHideCursorOnCapture),
+                     Read<uint8_t>(currentViewport, Game::ViewportLockMode)};
+    panel.SetLanguage(TakeString(ue.getLanguage));
+    panel.SetStandardPages(SmlSettings::List(currentController));
+    PrepareUiAudio();
+    panel.OnOpen();
+    opened = true;
+    wheelRemainder = 0;
+    CapturePanelInput();
     Log(L"FactoryModPanel opened; game input captured.");
 }
 
 void Close(bool restoreMode = true) {
     if (!opened) return;
+    if (SmlSettings::PopupActive(currentController)) restoreMode = false;
     opened = false;
+    SmlSettings::Hide();
+    editorFocus = false;
+    editorMouse = 0;
     panel.OnClose();
     if (restoreMode && currentController && currentViewport) {
         ue.setCursor(currentController, false);
@@ -319,6 +331,7 @@ bool AltDown() {
 
 bool HandleWindowKey(int32_t code, uint32_t event) {
     if (!ready) return false;
+    if (opened && SmlSettings::PopupActive(currentController)) return false;
     const auto alt = AltKey(code);
     if (event == Released) {
         altKeys &= ~alt;
@@ -326,7 +339,7 @@ bool HandleWindowKey(int32_t code, uint32_t event) {
             capturedShortcut = 0;
             return true;
         }
-        return opened;
+        return opened && !(editorFocus && SmlSettings::Active());
     }
     altKeys |= alt;
 
@@ -344,6 +357,8 @@ bool HandleWindowKey(int32_t code, uint32_t event) {
     if (capturedShortcut == code) return true;
     if (!opened) return false;
 
+    if (editorFocus && SmlSettings::Active() && (code != VK_ESCAPE ||
+        SmlSettings::MenuOpen(Read<void*>(ue.slateApplication, 0)))) return false;
     using Fmp::PanelKey;
     if (code == VK_ESCAPE || code == VK_RETURN) {
         if (event == Pressed && !panel.Key(code == VK_ESCAPE ? PanelKey::Back : PanelKey::Activate)) {
@@ -389,7 +404,7 @@ bool HandleKeyUp(void* slate, int32_t code, uint32_t character, bool repeat) {
 }
 
 bool HandleKeyChar(void* slate, wchar_t character, bool repeat) {
-    if (!ready || !opened) return ue.keyChar(slate, character, repeat);
+    if (!ready || !opened || (editorFocus && SmlSettings::Active())) return ue.keyChar(slate, character, repeat);
     if (!AltDown() && !capturedShortcut) panel.Character(character);
     return true;
 }
@@ -397,6 +412,7 @@ bool HandleKeyChar(void* slate, wchar_t character, bool repeat) {
 bool HandleActivation(void* slate, bool active) {
     if (!active) {
         altKeys = capturedMouse = 0;
+        editorMouse = 0;
         capturedShortcut = 0;
         if (opened) panel.CancelDrag();
     }
@@ -418,25 +434,40 @@ bool PointerButton(int32_t button, bool down, Point location) {
     return true;
 }
 
+bool EditorPress(void* slate, int32_t button, Point cursor) {
+    editorFocus = SmlSettings::Contains(cursor) || SmlSettings::MenuOpen(slate) || SmlSettings::PopupActive(currentController);
+    if (editorFocus && button >= 0 && button < 5) editorMouse |= 1u << button;
+    return editorFocus;
+}
+
 bool HandleMouseDown(void* slate, const void* window, int32_t button, const Vector2& screen) {
     // Hover, clicks and drags all use the viewport's cursor in pixels. The Slate event
     // position can be in desktop DPI units, which do not match the HUD draw coordinates.
-    return (ready && opened && PointerButton(button, true, Mouse())) ||
+    const Point cursor = ready && opened ? Mouse() : Point{};
+    return (ready && opened && !EditorPress(slate, button, cursor) && PointerButton(button, true, cursor)) ||
            ue.mouseDown(slate, window, button, screen);
 }
 
 bool HandleMouseDoubleClick(void* slate, const void* window, int32_t button, const Vector2& screen) {
-    return (ready && opened && PointerButton(button, true, Mouse())) ||
+    const Point cursor = ready && opened ? Mouse() : Point{};
+    return (ready && opened && !EditorPress(slate, button, cursor) && PointerButton(button, true, cursor)) ||
            ue.mouseDoubleClick(slate, window, button, screen);
 }
 
 bool HandleMouseUp(void* slate, int32_t button, const Vector2& screen) {
+    const uint32_t mask = button >= 0 && button < 5 ? 1u << button : 0;
+    if (editorMouse & mask) {
+        editorMouse &= ~mask;
+        return ue.mouseUp(slate, button, screen);
+    }
     if (ready && (opened || capturedMouse) && PointerButton(button, false, opened ? Mouse() : Point{})) return true;
     return ue.mouseUp(slate, button, screen);
 }
 
 bool HandleMouseWheel(void* slate, float delta, const Vector2& screen) {
-    if (!ready || !opened) return ue.mouseWheel(slate, delta, screen);
+    if (!ready || !opened || SmlSettings::Contains(Mouse()) || SmlSettings::MenuOpen(slate) ||
+        SmlSettings::PopupActive(currentController))
+        return ue.mouseWheel(slate, delta, screen);
     if (!std::isfinite(delta)) return true;
     wheelRemainder += std::clamp(delta, -20.0f, 20.0f);
     const int steps = static_cast<int>(wheelRemainder);
@@ -447,6 +478,7 @@ bool HandleMouseWheel(void* slate, float delta, const Vector2& screen) {
 
 bool HandleKey(void* viewport, const void* args) {
     if (!ready || viewport != currentViewport || (!opened && !capturedMouse)) return ue.input(viewport, args);
+    if (opened && editorFocus && SmlSettings::Active()) return true;
     const auto name = Read<uint64_t>(args, Game::InputKeyName);
     const auto event = Read<uint32_t>(args, Game::InputEvent);
     if (name == Read<uint64_t>(leftMouseKey, 0) && (event == Pressed || event == Released || event == DoubleClick)) {
@@ -550,7 +582,7 @@ void Render(void* hud) {
     if (!ready) return;
     void* canvas = Read<void*>(hud, Game::HudCanvas);
     if (!canvas) return;
-    const void* world = ue.world(hud);
+    void* world = ue.world(hud);
     if (!world || !ue.isGameWorld(world)) return;
     void* controller = Read<void*>(hud, Game::HudOwner);
     if (!controller || !ue.localController(controller)) return;
@@ -564,16 +596,25 @@ void Render(void* hud) {
     currentViewport = viewport;
     currentHud = hud;
     if (!opened) return;
+    const bool popup = SmlSettings::PopupActive(controller);
+    const bool resumedEditor = SmlSettings::Suspend(popup);
+    if (popup) return;
     const bool gameModal = HasGameModal();
     if (!Read<void*>(controller, Game::ControllerPawn) || gameModal) {
         Close(!gameModal);
         return;
     }
+    // A game-owned reset dialog restores game-only input when it closes.
+    if (resumedEditor || (SmlSettings::Active() && !ue.showCursor(controller))) {
+        editorFocus = false;
+        CapturePanelInput();
+    }
 
     void* font = ue.font();
     if (!font) return;
     void* foreground = Read<void*>(hud, Game::HudDebugCanvas);
-    void* overlay = foreground ? foreground : canvas;
+    // The standard editor is a live Slate widget layered above the regular HUD canvas.
+    void* overlay = foreground && panel.StandardMod().empty() ? foreground : canvas;
     void* drawCanvas = Read<void*>(overlay, Game::CanvasNative);
     if (!drawCanvas) return;
     const auto size = Point{static_cast<float>(Read<int32_t>(overlay, Game::CanvasWidth)),
@@ -590,6 +631,14 @@ void Render(void* hud) {
     NativeCanvas bridge{hud, drawCanvas, font, dpi, pointsPerPixel};
     const Fmp::Canvas painter{&bridge, NativeCanvas::Rect, NativeCanvas::Line, NativeCanvas::Text, NativeCanvas::Measure};
     panel.Draw(painter, size.x, size.y, Mouse());
+    const auto mod = panel.StandardMod();
+    if (!mod.empty()) {
+        panel.SetEditorFailed(!SmlSettings::Show(mod, world, Read<void*>(hud, Game::HudGameUI),
+                              panel.EditorBounds(), size, Color(Fmp::PanelBodyColor, panel.BackgroundAlpha())));
+    } else {
+        SmlSettings::Hide();
+        editorFocus = false;
+    }
     if (overlay != canvas) ue.setCanvas(hud, canvas, foreground);
 }
 
@@ -636,6 +685,9 @@ FmpResult OpenPage(const char* mod, const char* id) {
     const auto status = Available();
     if (status != FMP_OK) return status;
     if (!opened && !CanOpen()) return FMP_NOT_AVAILABLE;
+    if (!opened && mod && std::strcmp(mod, "FactoryModPanel.SML") == 0) {
+        panel.SetStandardPages(SmlSettings::List(currentController));
+    }
     const auto result = panel.Select(mod, id);
     if (result == FMP_OK && !opened) Open();
     return result;
@@ -753,6 +805,9 @@ void Start() {
     valid &= Bind(wheelDownKey, input, "?MouseScrollDown@EKeys@@2UFKey@@B");
     if (!valid) return;
 
+    if (!IdentityMatches(Unreal::Module(L"SML"), Game::SmlConfigMenuIdentity) || !SmlSettings::Bind()) {
+        Log(L"FactoryModPanel: standard configuration editor unavailable for this SML binary.");
+    }
     panel.Configure(ConfigPath(), TakeString(ue.getLanguage), LocalizationPath(), PlayUiSound);
     hooksStarted = MH_Initialize() == MH_OK;
     if (!hooksStarted || !Hook(ue.render, Render, hooks[0]) || !Hook(ue.input, HandleKey, hooks[1]) ||

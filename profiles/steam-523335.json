@@ -46,6 +46,7 @@
       "rsds": "7d9f0c07486bd86106ff68bbf58a91ac01000000"
     }
   },
+  "smlConfigMenuIdentity": "67e2650b11fa79050ab248b52300165b01000000",
   "fields": {
     "HudOwner": "0x2b0",
     "HudCanvas": "0x300",

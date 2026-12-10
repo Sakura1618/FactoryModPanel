@@ -13,6 +13,7 @@ $vendor = Join-Path $PSScriptRoot 'vendor\minhook'
 $bindings = Get-Content -LiteralPath $Profile -Raw | ConvertFrom-Json
 
 $header = @('#pragma once', '#include <cstddef>', 'namespace Game {')
+$header += "inline constexpr char SmlConfigMenuIdentity[] = `"$($bindings.smlConfigMenuIdentity)`";"
 foreach ($component in $bindings.components.PSObject.Properties) {
     $file = Join-Path $GameRoot $component.Value.path
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $component.Value.sha256) {
@@ -44,7 +45,7 @@ $compile = @"
 call "%FMP_BUILD_VCVARS%" >nul || exit /b 1
 set "MINHOOK=..\..\vendor\minhook"
 cl /nologo /c /O2 /MT /I"%MINHOOK%\include" "%MINHOOK%\src\buffer.c" "%MINHOOK%\src\hook.c" "%MINHOOK%\src\trampoline.c" "%MINHOOK%\src\hde\hde64.c" || exit /b 1
-cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /LD /I. /I"..\..\include" /I"%MINHOOK%\include" "..\..\src\Panel.cpp" "..\..\src\Module.cpp" buffer.obj hook.obj trampoline.obj hde64.obj /link /OUT:"package\$plugin\Binaries\Win64\$prefix-$plugin-Win64-Shipping.dll" /IMPLIB:"$plugin.lib" shell32.lib user32.lib || exit /b 1
+cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /LD /I. /I"..\..\include" /I"%MINHOOK%\include" "..\..\src\Panel.cpp" "..\..\src\SmlSettings.cpp" "..\..\src\Module.cpp" buffer.obj hook.obj trampoline.obj hde64.obj /link /OUT:"package\$plugin\Binaries\Win64\$prefix-$plugin-Win64-Shipping.dll" /IMPLIB:"$plugin.lib" shell32.lib user32.lib || exit /b 1
 cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /LD /I"..\..\include" /I"..\..\src" "..\..\example\Module.cpp" /link /OUT:"package\$sample\Binaries\Win64\$prefix-$sample-Win64-Shipping.dll" /IMPLIB:"$sample.lib" || exit /b 1
 "@
 $compileFile = Join-Path $work 'compile.cmd'
