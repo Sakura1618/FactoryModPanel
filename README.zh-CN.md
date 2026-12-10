@@ -29,7 +29,7 @@ Factory Mod Panel 为《幸福工厂》的模组提供统一的游戏内侧栏�
 把公开头文件加入你的项目，并在 `.uplugin` 的 `Plugins` 数组中声明依赖。
 
 ```json
-{ "Name": "FactoryModPanel", "SemVersion": "^0.1.6", "Enabled": true }
+{ "Name": "FactoryModPanel", "SemVersion": "^0.1.7", "Enabled": true }
 ```
 
 两个模组初始化后，可调用 `FmpClient::Find()` 或查找 `FactoryModPanel_GetApi` 导出。在游戏线程注册 `FmpPage`，通过构建回调中的 `FmpWriter` 添加控件，并在事件回调中处理操作。请用模组的 SML 引用名与稳定的页面 ID 标识页面。示例模组演示了两个页面的注册和卸载。 [示例源码](example/Module.cpp) · [API 头文件](include/FactoryModPanel.h)
@@ -43,6 +43,8 @@ Factory Mod Panel 为《幸福工厂》的模组提供统一的游戏内侧栏�
 | `set_blocked`（v2） | 模组的全屏界面接管操作时收起和锁定面板，用相同的模组 ID 解除锁定。 |
 
 面板会复制注册数据和控件文本。模组应确保回调和 `user_data` 在注销前有效。`writer` 和 `event` 指针只在各自的回调期间有效。常用控件包括分区标题、文本、开关、按钮、可步进滑块与下拉菜单。API v2 增加文本输入和进度条。滑块在松开时提交，文本输入通过 `FmpEvent.text` 传递提交值。
+
+`FmpClient::Form::ButtonRow` 可把两个到四个按钮排在同一行。每个按钮使用页面内唯一的 ID，点击时以该 ID 发送 `FMP_BUTTON` 事件。旧版面板会让此方法返回 `false`，调用方可改为逐个添加按钮。
 
 ## 从源码构建
 

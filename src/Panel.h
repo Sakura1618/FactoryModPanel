@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -75,12 +76,18 @@ private:
         void (*build)(void*, const FmpWriter*){};
         void (*event)(void*, const FmpEvent*){};
     };
+    struct Button {
+        std::string id;
+        std::wstring text;
+        bool disabled;
+    };
     struct Row {
         uint32_t type{};
         std::string id;
         std::wstring label, description, button, text;
         double value{}, minimum{}, maximum{}, step{};
         std::vector<std::wstring> choices;
+        std::vector<Button> buttons;
         uint32_t textLimit{}, inputFlags{};
         bool disabled{};
         float Height() const;
@@ -91,8 +98,8 @@ private:
         std::string group;
         int page;  // -1 for a category.
     };
-    enum class Target { Close, Nav, Row, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
-    struct Hit { Rect rect; Target target; int index; };
+    enum class Target { Close, Nav, Row, Button, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
+    struct Hit { Rect rect; Target target; int index; size_t button{}; };
 
     static void BuildSettings(void* data, const FmpWriter* writer);
     static void ChangeSetting(void* data, const FmpEvent* event);
@@ -106,6 +113,7 @@ private:
     std::string ResolveLanguage(std::string_view code) const;
     const wchar_t* Text(const char* key) const;
     int Find(const char* mod, const char* id) const;
+    bool HasControlId(std::string_view id) const;
     void SelectIndex(int index);
     void RebuildNav();
     void RebuildRows();
@@ -121,6 +129,7 @@ private:
     void ActivateNav(int index);
     void ActivateRow(int index);
     void Dispatch(int index, double value, const wchar_t* text = nullptr);
+    void Dispatch(uint32_t type, std::string id, double value, const wchar_t* text);
     void BeginInput(int index);
     void FinishInput(bool submit);
     void InsertText(std::wstring_view value);
@@ -137,7 +146,7 @@ private:
     std::unordered_set<std::string> folded_, blockers_;
     std::vector<Hit> hits_;
     std::optional<Point> lastPointer_;
-    std::optional<std::pair<Target, int>> hovered_;
+    std::optional<std::tuple<Target, int, size_t>> hovered_;
     void (*playSound_)(Sound){};
     Rect frame_{}, navArea_{}, bodyArea_{}, sliderTrack_{};
     float scale_ = 1.0f;

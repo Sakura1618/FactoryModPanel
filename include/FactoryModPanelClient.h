@@ -39,6 +39,14 @@ public:
         Add(row);
     }
 
+    // Older panels decline this row type. Callers can then add individual buttons.
+    bool ButtonRow(const wchar_t* label, const FmpButton* buttons, uint32_t count, const wchar_t* detail = nullptr) const {
+        auto row = Row(FMP_BUTTON_ROW, nullptr, label, detail);
+        row.buttons = buttons;
+        row.button_count = count;
+        return writer_->add(writer_->context, &row) == FMP_OK;
+    }
+
     void Toggle(const char* id, const wchar_t* label, bool enabled, const wchar_t* detail = nullptr) const {
         auto row = Row(FMP_TOGGLE, id, label, detail);
         row.value = enabled;

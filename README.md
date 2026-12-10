@@ -29,7 +29,7 @@ The panel reads UTF-8 `key=value` files from `Localization/`. For a new translat
 Add the public headers to your project and declare the panel dependency in the `Plugins` array of your `.uplugin`.
 
 ```json
-{ "Name": "FactoryModPanel", "SemVersion": "^0.1.6", "Enabled": true }
+{ "Name": "FactoryModPanel", "SemVersion": "^0.1.7", "Enabled": true }
 ```
 
 Once both mods have initialized, call `FmpClient::Find()` or resolve `FactoryModPanel_GetApi` directly. Register an `FmpPage` on the game thread. Its build callback adds rows through `FmpWriter`, and its event callback receives changes for your mod to apply. Use your SML mod reference and a stable page ID to identify the page. The working example registers two pages and unregisters them on shutdown. [Example module](example/Module.cpp) · [API header](include/FactoryModPanel.h)
@@ -43,6 +43,8 @@ Once both mods have initialized, call `FmpClient::Find()` or resolve `FactoryMod
 | `set_blocked` (v2) | Suspend and close the panel while your mod’s full-screen UI has control. Release the block with the same mod ID. |
 
 The panel copies page registration data and row text. Keep callback functions and `user_data` valid until you unregister the page. Writer and event pointers are valid for the duration of their callbacks. Standard controls include sections, text, toggles, buttons, stepped sliders and dropdowns. API v2 adds text inputs and progress indicators. Sliders commit on release, and text inputs deliver the submitted value through `FmpEvent.text`.
+
+Use `FmpClient::Form::ButtonRow` to put two to four actions side by side. Each button needs a unique page-wide ID and delivers a `FMP_BUTTON` event with that ID. The helper returns `false` on older panels so consumers can add individual buttons.
 
 ## Build from source
 

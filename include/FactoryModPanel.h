@@ -21,7 +21,8 @@ typedef enum FmpRowType {
     FMP_SLIDER = 4,
     FMP_CHOICE = 5,
     FMP_INPUT = 6,                  // API v2, inline single-line text input.
-    FMP_PROGRESS = 7                // API v2, read-only value in [0, 1].
+    FMP_PROGRESS = 7,               // API v2, read-only value in [0, 1].
+    FMP_BUTTON_ROW = 8              // Panel 0.1.7+, independent buttons on one line.
 } FmpRowType;
 
 typedef enum FmpInputFlags {
@@ -37,6 +38,12 @@ typedef enum FmpResult {
     FMP_WRONG_THREAD = 5,
     FMP_BUSY = 6
 } FmpResult;
+
+typedef struct FmpButton {
+    const char* id;                 // Uses the same page-wide ID space as other controls.
+    const wchar_t* text;
+    int32_t disabled;
+} FmpButton;
 
 typedef struct FmpRow {
     uint32_t size;
@@ -55,6 +62,8 @@ typedef struct FmpRow {
     const wchar_t* text;            // Input value, or progress value label. API v2.
     uint32_t text_limit;            // Input max characters, 0 uses 64. Maximum 256.
     uint32_t input_flags;           // FmpInputFlags.
+    const FmpButton* buttons;       // Button row only. Copied by FmpWriter.add.
+    uint32_t button_count;          // Button row only, 2 to 4 buttons.
 } FmpRow;
 
 typedef struct FmpWriter {

@@ -17,6 +17,7 @@ namespace {
 constexpr float Width = 920, Height = 680, Sidebar = 218, NavHeight = 34;
 constexpr float BodyInset = 24, RailWidth = 250, RailInset = 16, FieldHeight = 34;
 constexpr float ChoiceWidth = 184, InputWidth = 208, ButtonWidth = 144;
+constexpr float ButtonGap = 8, GroupButtonWidth = 120;
 constexpr int MaxOptionsVisible = 7;
 // Warm neutrals with a single accent, following the SFUIKit orange-grey palette.
 constexpr uint32_t Shadow = 0x0b0a09, Edge = 0x5b5146;
@@ -329,6 +330,15 @@ Rect InputField(Rect row) {
 Rect ButtonField(Rect row) {
     const Rect rail = Rail(row);
     return {rail.x + rail.w - ButtonWidth, row.y + row.h * 0.5f - FieldHeight * 0.5f, ButtonWidth, FieldHeight};
+}
+
+void DrawButton(const Canvas& c, Rect button, std::wstring_view text, bool enabled, bool hover,
+                bool highContrast = false) {
+    const bool outline = highContrast && hover;
+    Box(c, button, 5, enabled ? (hover ? 0x6b4a2c : 0x57402b) : 0x2c2825,
+        outline ? Ink : enabled ? (hover ? OrangeHi : OrangeLo) : Line, outline ? 2.0f : 1.0f);
+    if (enabled && !outline) Fill(c, {button.x + 7, button.y + 1, button.w - 14, 1}, 0x80603f);
+    Label(c, Inset(button, 6), text, 15, enabled ? Ink : Muted, Align::Center);
 }
 
 std::wstring Number(double value) {
@@ -753,12 +763,20 @@ void Panel::RebuildNav() {
     RevealNav(selected);
 }
 
+bool Panel::HasControlId(std::string_view id) const {
+    return std::any_of(rows_.begin(), rows_.end(), [&](const Row& row) {
+        return row.id == id || std::any_of(row.buttons.begin(), row.buttons.end(), [&](const Button& button) {
+            return button.id == id;
+        });
+    });
+}
+
 FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     if (!context) return FMP_INVALID_ARGUMENT;
     auto& panel = *static_cast<Panel*>(context);
     if (!panel.building_) return FMP_BUSY;
-    if (!row || row->size < offsetof(FmpRow, text) || row->type > FMP_PROGRESS ||
-        (row->type >= FMP_INPUT && row->size < sizeof(FmpRow)) || !row->label || !*row->label ||
+    if (!row || row->size < offsetof(FmpRow, text) || row->type > FMP_BUTTON_ROW ||
+        (row->type >= FMP_INPUT && row->size < offsetof(FmpRow, buttons)) || !row->label || !*row->label ||
         panel.rows_.size() >= 512) return FMP_INVALID_ARGUMENT;
 
     Row next;
@@ -766,17 +784,29 @@ FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     next.label = CopyText(row->label, 192);
     next.description = CopyText(row->description, 320);
     next.disabled = row->disabled != 0;
+    const bool hasEvent = panel.pages_[panel.current_].event != nullptr;
     if (row->type >= FMP_TOGGLE && row->type <= FMP_INPUT) {
-        if (!ValidId(row->id)) return FMP_INVALID_ARGUMENT;
+        if (!ValidId(row->id) || panel.HasControlId(row->id)) return FMP_INVALID_ARGUMENT;
         next.id = row->id;
-        if (std::any_of(panel.rows_.begin(), panel.rows_.end(), [&](const Row& existing) {
-            return existing.id == next.id;
-        })) return FMP_INVALID_ARGUMENT;
-        next.disabled |= panel.pages_[panel.current_].event == nullptr;
+        next.disabled |= !hasEvent;
     }
     switch (row->type) {
     case FMP_BUTTON:
         next.button = CopyText(row->button_text, 80);
+        break;
+    case FMP_BUTTON_ROW:
+        if (row->size < sizeof(FmpRow) || !row->buttons || row->button_count < 2 || row->button_count > 4) {
+            return FMP_INVALID_ARGUMENT;
+        }
+        next.disabled |= !hasEvent;
+        for (uint32_t i = 0; i < row->button_count; ++i) {
+            const auto& button = row->buttons[i];
+            if (!ValidId(button.id) || !button.text || !*button.text || panel.HasControlId(button.id) ||
+                std::any_of(next.buttons.begin(), next.buttons.end(), [&](const Button& existing) {
+                    return existing.id == button.id;
+                })) return FMP_INVALID_ARGUMENT;
+            next.buttons.push_back({button.id, CopyText(button.text, 80), next.disabled || button.disabled != 0});
+        }
         break;
     case FMP_TOGGLE:
         next.value = std::isfinite(row->value) && row->value != 0.0;
@@ -932,11 +962,11 @@ const Panel::Hit* Panel::HitAt(Point mouse) const {
 void Panel::UpdateHover(Point mouse) {
     const Hit* hit = drag_ < 0 ? HitAt(mouse) : nullptr;
     if (hit && picker_ >= 0 && hit->target != Target::Option && hit->target != Target::Close) hit = nullptr;
-    if (hit && IsEditing() && (hit->target == Target::Nav ||
+    if (hit && IsEditing() && (hit->target == Target::Nav || hit->target == Target::Button ||
         (hit->target == Target::Row && hit->index != edit_))) hit = nullptr;
 
-    std::optional<std::pair<Target, int>> target;
-    if (hit) target.emplace(hit->target, hit->index);
+    std::optional<std::tuple<Target, int, size_t>> target;
+    if (hit) target.emplace(hit->target, hit->index, hit->button);
     // A refresh or scroll can change the item under a stationary pointer.
     const bool moved = lastPointer_ && (lastPointer_->x != mouse.x || lastPointer_->y != mouse.y);
     if (moved && target && target != hovered_) Play(Sound::Move);
@@ -1065,7 +1095,13 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
         if (active) Fill(c, {box.x, box.y, 3, box.h}, Orange);
     }
     if (interactive) hits_.push_back({box, Target::Row, index});
-    const Rect rail = Rail(box);
+    Rect rail = Rail(box);
+    const float buttonCount = static_cast<float>(row.buttons.size());
+    if (row.type == FMP_BUTTON_ROW) {
+        const float width = std::clamp(buttonCount * (GroupButtonWidth + ButtonGap) - ButtonGap, rail.w, box.w - 160);
+        rail.x += rail.w - width;
+        rail.w = width;
+    }
     const float left = box.x + 18;
     const float labelWidth = (row.type >= FMP_TOGGLE ? rail.x : box.x + box.w) - left - 14;
     const float center = box.y + box.h / 2;
@@ -1093,15 +1129,19 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
               14, row.disabled ? Disabled : on ? OrangeHi : Muted, Align::Right);
         break;
     }
-    case FMP_BUTTON: {
-        const Rect button = ButtonField(box);
-        const bool enabled = !row.disabled;
-        Box(c, button, 5, enabled ? (hover ? 0x6b4a2c : 0x57402b) : 0x2c2825,
-            enabled ? (hover ? OrangeHi : OrangeLo) : Line);
-        if (enabled) Fill(c, {button.x + 7, button.y + 1, button.w - 14, 1}, 0x80603f);
-        Label(c, Inset(button, 6),
-              row.button.empty() ? Text("row.run") : row.button,
-              15, enabled ? Ink : Muted, Align::Center);
+    case FMP_BUTTON:
+        DrawButton(c, ButtonField(box), row.button.empty() ? Text("row.run") : row.button, !row.disabled, hover);
+        break;
+    case FMP_BUTTON_ROW: {
+        const float width = (rail.w + ButtonGap) / buttonCount - ButtonGap;
+        Rect field{rail.x, center - FieldHeight * 0.5f, width, FieldHeight};
+        for (size_t i = 0; i < row.buttons.size(); ++i) {
+            const Button& button = row.buttons[i];
+            const bool over = !button.disabled && picker_ < 0 && field.Contains(mouse);
+            DrawButton(c, field, button.text, !button.disabled, over, highContrast_);
+            if (!button.disabled) hits_.push_back({field, Target::Button, index, i});
+            field.x += width + ButtonGap;
+        }
         break;
     }
     case FMP_SLIDER: {
@@ -1238,11 +1278,14 @@ void Panel::ActivateNav(int index) {
 void Panel::Dispatch(int index, double value, const wchar_t* text) {
     if (current_ < 0 || index < 0 || index >= static_cast<int>(rows_.size()) || !rows_[index].Actionable()) return;
     const auto& row = rows_[index];
+    Dispatch(row.type, row.id, value, text);
+}
+
+void Panel::Dispatch(uint32_t type, std::string id, double value, const wchar_t* text) {
     const auto callback = pages_[current_].event;
     const auto data = pages_[current_].data;
-    const std::string id = row.id;
-    const FmpEvent event{sizeof(FmpEvent), row.type, id.c_str(), value, text};
-    if (row.type == FMP_TOGGLE) Play(value == 0 ? Sound::SwitchOff : Sound::SwitchOn);
+    const FmpEvent event{sizeof(FmpEvent), type, id.c_str(), value, text};
+    if (type == FMP_TOGGLE) Play(value == 0 ? Sound::SwitchOff : Sound::SwitchOn);
     else Play(Sound::Move);
     dirty_ = true;
     try {
@@ -1449,7 +1492,9 @@ bool Panel::Pointer(Point mouse, bool pressed) {
     if (!hit) return true;
     const int index = hit->index;
     if (hit->target == Target::Nav) ActivateNav(index);
-    else if (hit->target == Target::Row) {
+    else if (hit->target == Target::Button) {
+        Dispatch(FMP_BUTTON, rows_[index].buttons[hit->button].id, 0, nullptr);
+    } else if (hit->target == Target::Row) {
         if (rows_[index].type == FMP_SLIDER && mouse.x >= Track(hit->rect).x - 10) {
             drag_ = index;
             sliderTrack_ = Track(hit->rect);
