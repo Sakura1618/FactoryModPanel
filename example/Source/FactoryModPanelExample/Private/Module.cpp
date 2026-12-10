@@ -1,5 +1,5 @@
 #include "FactoryModPanel.h"
-#include "UnrealModule.h"
+#include "Modules/ModuleManager.h"
 #include "FactoryModPanelClient.h"
 #include <string>
 #include <string_view>
@@ -71,14 +71,13 @@ void OnEvent(void* data, const FmpEvent* event) {
     else if (id == "controls") panel->open_page(Mod, Settings);
 }
 
-class Module final : public Unreal::ModuleInterface {
+class FFactoryModPanelExampleModule final : public IModuleInterface {
 public:
     void StartupModule() override {
-        const auto host = GetModuleHandleW(FMP_WINDOWS_MODULE);
-        const auto getApi = Unreal::Symbol<FmpGetApiFn>(host, FMP_GET_API_SYMBOL);
-        panel = getApi ? getApi(FMP_API_V3) : nullptr;
-        if (!panel || panel->size < sizeof(FmpApi)) {
-            OutputDebugStringW(L"FactoryModPanelExample requires Factory Mod Panel API v3.\n");
+        if (IsRunningCommandlet()) return;
+        panel = FmpClient::Find();
+        if (!panel || panel->version < FMP_API_V3) {
+            UE_LOG(LogTemp, Warning, TEXT("FactoryModPanelExample requires Factory Mod Panel API v3."));
             return;
         }
         const bool zh = Chinese(panel->language());
@@ -117,5 +116,4 @@ private:
 };
 }
 
-extern "C" __declspec(dllexport) Unreal::ModuleInterface* InitializeModule() { return Unreal::Initialize<Module>(); }
-extern "C" __declspec(dllexport) void ThisIsAnUnrealEngineModule() {}
+IMPLEMENT_MODULE(FFactoryModPanelExampleModule, FactoryModPanelExample)

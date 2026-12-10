@@ -12,6 +12,6 @@ if not exist "%VCVARS%" (
 call "%VCVARS%" >nul || exit /b 1
 pushd "%~dp0" || exit /b 1
 cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN ^
-   /I"..\..\include" /I"..\..\src" preview.cpp ^
+   /I"..\..\Source\FactoryModPanel\Public" /I"..\..\Source\FactoryModPanel\Private" preview.cpp ^
    /link gdiplus.lib user32.lib /OUT:preview.exe || exit /b 1
 popd

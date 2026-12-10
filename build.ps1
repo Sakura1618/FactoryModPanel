@@ -1,100 +1,129 @@
+#requires -Version 7.2
+[CmdletBinding()]
 param(
-    [string]$GameRoot,
-    [string]$Profile = "$PSScriptRoot\profiles\steam-523335.json"
+    [Parameter(Mandatory)][string]$Project,
+    [string]$EngineRoot,
+    [switch]$WithExample
 )
-
 $ErrorActionPreference = 'Stop'
-if (!$GameRoot) {
-    throw "Specify the Satisfactory install directory with -GameRoot '<path>'."
+$projectFile = (Resolve-Path -LiteralPath $Project).Path
+$projectDir = Split-Path -Parent $projectFile
+$association = (Get-Content -LiteralPath $projectFile -Raw | ConvertFrom-Json).EngineAssociation
+if ($association -ne '5.6.1-CSS') { throw "Expected the SML 3.12 starter project, found engine association $association." }
+if (!$EngineRoot) {
+    $EngineRoot = (Get-ItemProperty 'HKCU:/SOFTWARE/Epic Games/Unreal Engine/Builds' -ErrorAction SilentlyContinue).$association
 }
-$work = Join-Path $PSScriptRoot ".work\build-$([Guid]::NewGuid().ToString('N'))"
-$dist = Join-Path $PSScriptRoot 'dist'
-$vendor = Join-Path $PSScriptRoot 'vendor\minhook'
-$bindings = Get-Content -LiteralPath $Profile -Raw | ConvertFrom-Json
+if (!$EngineRoot) { throw 'Pass -EngineRoot with the path to the Coffee Stain Unreal Engine build.' }
+$engine = (Resolve-Path -LiteralPath $EngineRoot).Path
+$version = Get-Content -LiteralPath (Join-Path $engine 'Engine/Build/Build.version') -Raw | ConvertFrom-Json
+if ("$($version.MajorVersion).$($version.MinorVersion).$($version.PatchVersion)" -ne '5.6.1' -or
+    $version.BranchName -notlike '*5.6.1-CSS*' -or $version.Changelist -lt 87) {
+    throw 'The SML 3.12.1 starter project requires Unreal Engine 5.6.1-CSS build 87 or newer.'
+}
+$sml = Get-Content -LiteralPath (Join-Path $projectDir 'Mods/SML/SML.uplugin') -Raw | ConvertFrom-Json
+if (!(Test-Path -LiteralPath (Join-Path $projectDir 'Plugins/Wwise/Wwise.uplugin'))) { throw 'Integrate Wwise 2025.1.6.9117 into the starter project first.' }
+$batch = Join-Path $engine 'Engine/Build/BatchFiles'
+$plugins = [ordered]@{ FactoryModPanel = $PSScriptRoot }
+if ($WithExample) { $plugins.FactoryModPanelExample = Join-Path $PSScriptRoot 'example' }
 
-$header = @('#pragma once', '#include <cstddef>', 'namespace Game {')
-$header += "inline constexpr char SmlConfigMenuIdentity[] = `"$($bindings.smlConfigMenuIdentity)`";"
-foreach ($component in $bindings.components.PSObject.Properties) {
-    $file = Join-Path $GameRoot $component.Value.path
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $component.Value.sha256) {
-        throw "Unsupported game binary $file"
+$versionName = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'FactoryModPanel.uplugin') -Raw | ConvertFrom-Json).SemVersion
+$work = (New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot ('.work/' + [guid]::NewGuid().ToString('N')))).FullName
+$zipPath = Join-Path $work "FactoryModPanel-$versionName-source.zip"
+
+function Get-BuildInputs {
+    $rootFiles = '.gitignore','build.ps1','CHANGELOG.md','FactoryModPanel.uplugin','LICENSE','README.md','README.zh-CN.md',
+        'example/FactoryModPanelExample.uplugin','tools/Verify-Release.ps1','tools/preview/build.cmd','tools/preview/preview.cpp','tools/preview/PreviewPlatform.h'
+    foreach ($file in $rootFiles) { Get-Item -LiteralPath (Join-Path $PSScriptRoot $file) }
+    foreach ($dir in 'Config','Source','Localization','include','example/Config','example/Source','docs/screenshots') {
+        Get-ChildItem -Recurse -File -LiteralPath (Join-Path $PSScriptRoot $dir)
     }
-    $header += "inline constexpr char $($component.Name)Identity[] = `"$($component.Value.rsds)`";"
 }
-foreach ($field in @($bindings.fields.PSObject.Properties) + @($bindings.rvas.PSObject.Properties)) {
-    $header += "inline constexpr std::size_t $($field.Name) = $($field.Value);"
+
+# Compile the plugin sources through UBT. Share only their input directories with the starter project.
+# The marker identifies a mirror created by this script. A developer's existing plugin is used in place.
+function Mount-Plugin([string]$Name, [string]$SourceRoot) {
+    $destination = Join-Path $projectDir "Mods/$Name"
+    if ([IO.Path]::GetFullPath($destination) -eq [IO.Path]::GetFullPath($SourceRoot)) { return }
+    $marker = Join-Path $destination '.factorymodpanel-source'
+    if (Test-Path -LiteralPath $destination) {
+        if (!(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $SourceRoot) {
+            throw "$destination already exists. Use the checkout in the starter project's Mods directory or build in a separate starter project."
+        }
+    } else {
+        New-Item -ItemType Directory -Path $destination | Out-Null
+        Set-Content -LiteralPath $marker -Value $SourceRoot
+    }
+    foreach ($nameOfDir in 'Source','Config','Localization') {
+        $target = Join-Path $SourceRoot $nameOfDir
+        if (!(Test-Path -LiteralPath $target)) { continue }
+        $link = Join-Path $destination $nameOfDir
+        if (!(Test-Path -LiteralPath $link)) {
+            New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+        } elseif ((Get-Item -LiteralPath $link).LinkTarget -ne $target) {
+            throw "Plugin directory does not point to this checkout: $link"
+        }
+    }
+    Copy-Item -LiteralPath (Join-Path $SourceRoot "$Name.uplugin"),(Join-Path $PSScriptRoot 'LICENSE') -Destination $destination -Force
 }
-$header += '}'
-New-Item -ItemType Directory -Force -Path $work,$dist | Out-Null
-$header | Set-Content -LiteralPath "$work\GameBindings.h" -Encoding Ascii
 
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (!$vs) { throw 'Visual Studio x64 C++ Build Tools are required.' }
-$prefix = 'FactoryGameSteam'
-$plugin = 'FactoryModPanel'
-$sample = 'FactoryModPanelExample'
-$pluginStage = Join-Path $work "package\$plugin"
-$sampleStage = Join-Path $work "package\$sample"
-$pluginBin = Join-Path $pluginStage 'Binaries\Win64'
-$sampleBin = Join-Path $sampleStage 'Binaries\Win64'
-New-Item -ItemType Directory -Force -Path $pluginBin,$sampleBin | Out-Null
+function Invoke-Build([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments | Out-Host
+    if ($LASTEXITCODE) { throw "Build tool returned exit code $LASTEXITCODE. See the preceding Unreal build log." }
+}
 
-$compile = @"
-@echo off
-call "%FMP_BUILD_VCVARS%" >nul || exit /b 1
-set "MINHOOK=..\..\vendor\minhook"
-cl /nologo /c /O2 /MT /I"%MINHOOK%\include" "%MINHOOK%\src\buffer.c" "%MINHOOK%\src\hook.c" "%MINHOOK%\src\trampoline.c" "%MINHOOK%\src\hde\hde64.c" || exit /b 1
-cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /LD /I. /I"..\..\include" /I"%MINHOOK%\include" "..\..\src\Panel.cpp" "..\..\src\SmlSettings.cpp" "..\..\src\Module.cpp" buffer.obj hook.obj trampoline.obj hde64.obj /link /OUT:"package\$plugin\Binaries\Win64\$prefix-$plugin-Win64-Shipping.dll" /IMPLIB:"$plugin.lib" shell32.lib user32.lib || exit /b 1
-cl /nologo /std:c++20 /EHsc /utf-8 /O2 /MT /W4 /WX /wd4191 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /LD /I"..\..\include" /I"..\..\src" "..\..\example\Module.cpp" /link /OUT:"package\$sample\Binaries\Win64\$prefix-$sample-Win64-Shipping.dll" /IMPLIB:"$sample.lib" || exit /b 1
-"@
-$compileFile = Join-Path $work 'compile.cmd'
-Set-Content -LiteralPath $compileFile -Value $compile -Encoding Ascii
-$previousVcvars = $env:FMP_BUILD_VCVARS
-Push-Location $work
+$saved = New-Item -ItemType Directory -Force -Path (Join-Path $projectDir 'Saved')
+$lock = [IO.File]::Open((Join-Path $saved '.factorymodpanel-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
-    $env:FMP_BUILD_VCVARS = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    & cmd.exe /d /c compile.cmd
-    if ($LASTEXITCODE -ne 0) { throw 'Factory Mod Panel build failed.' }
-} finally {
-    Pop-Location
-    $env:FMP_BUILD_VCVARS = $previousVcvars
-}
-
-Copy-Item -LiteralPath "$PSScriptRoot\$plugin.uplugin","$PSScriptRoot\LICENSE" -Destination $pluginStage
-Copy-Item -LiteralPath "$vendor\LICENSE.txt" -Destination "$pluginStage\LICENSE-MinHook.txt"
-$localization = New-Item -ItemType Directory -Path "$pluginStage\Localization"
-Get-ChildItem -LiteralPath "$PSScriptRoot\Localization" -File -Filter '*.ini' |
-    Copy-Item -Destination $localization.FullName
-Copy-Item -LiteralPath "$PSScriptRoot\example\$sample.uplugin" -Destination $sampleStage -Force
-Copy-Item -LiteralPath "$PSScriptRoot\LICENSE" -Destination $sampleStage
-
-function New-ModArchive([string]$Stage, [string]$EntryRoot, [string]$Destination) {
-    $temp = "$Destination.$([Guid]::NewGuid().ToString('N')).tmp"
+    $inputs = @{}
+    $sourceZip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
     try {
-        $archive = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
-        try {
-            foreach ($file in Get-ChildItem -LiteralPath $Stage -Recurse -File) {
-                $relative = [IO.Path]::GetRelativePath($Stage, $file.FullName).Replace('\', '/')
-                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                    $archive, $file.FullName, "$EntryRoot/$relative", 'Optimal'
-                ) | Out-Null
-            }
-        } finally { $archive.Dispose() }
-        [IO.File]::Move($temp, $Destination, $true)
-    } finally {
-        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
+        foreach ($file in Get-BuildInputs | Sort-Object FullName) {
+            $relative = [IO.Path]::GetRelativePath($PSScriptRoot, $file.FullName).Replace('\','/')
+            $entry = $sourceZip.CreateEntry($relative, 'Optimal')
+            $data = [IO.File]::ReadAllBytes($file.FullName)
+            $inputs[$relative] = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($data))
+            $output = $entry.Open()
+            try { $output.Write($data) } finally { $output.Dispose() }
+        }
+    } finally { $sourceZip.Dispose() }
+
+    foreach ($plugin in $plugins.GetEnumerator()) { Mount-Plugin $plugin.Key $plugin.Value }
+    Invoke-Build (Join-Path $batch 'Build.bat') @('FactoryEditor','Win64','Development',"-Project=$projectFile",'-WaitMutex')
+    $artifacts = foreach ($plugin in $plugins.GetEnumerator()) {
+        $name = $plugin.Key
+        Invoke-Build (Join-Path $batch 'RunUAT.bat') @("-ScriptsForProject=$projectFile",'PackagePlugin',"-Project=$projectFile",
+            "-DLCName=$name",'-platform=Win64','-clientconfig=Shipping','-build','-merge','-nodebuginfo','-nocompileeditor','-installed','-utf8output')
+        $package = Join-Path $projectDir "Saved/ArchivedPlugins/$name/$name.zip"
+        $copy = Join-Path $work "$name.zip"
+        Copy-Item -LiteralPath $package -Destination $copy
+        & (Join-Path $PSScriptRoot 'tools/Verify-Release.ps1') -Archive $copy -PluginRoot $plugin.Value
     }
-    Get-Item -LiteralPath $Destination
-}
-
-foreach ($name in $plugin,$sample) {
-    $stage = Join-Path $work "package\$name"
-    @{ BuildId = 'SML'; Modules = @{ $name = "$prefix-$name-Win64-Shipping.dll" } } | ConvertTo-Json |
-        Set-Content -LiteralPath "$stage\Binaries\Win64\$prefix-Win64-Shipping.modules" -Encoding Ascii
-    $version = (Get-Content -LiteralPath "$stage\$name.uplugin" -Raw | ConvertFrom-Json).SemVersion
-    New-ModArchive -Stage $stage -EntryRoot $name -Destination (Join-Path $dist "$name-$version-Steam.zip")
-}
-
-# SMR's multi-target layout places the plugin files directly inside Windows/.
-New-ModArchive -Stage $pluginStage -EntryRoot 'Windows' -Destination (Join-Path $dist "$plugin.zip")
+    $after = @(Get-BuildInputs)
+    if ($after.Count -ne $inputs.Count) { throw 'The set of project inputs changed during the build.' }
+    foreach ($file in $after) {
+        $relative = [IO.Path]::GetRelativePath($PSScriptRoot, $file.FullName).Replace('\','/')
+        if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne $inputs[$relative]) {
+            throw "Source changed during the build: $relative. Run the build again."
+        }
+    }
+    $receipt = [ordered]@{
+        Source = [IO.Path]::GetFileName($zipPath)
+        SourceSHA256 = (Get-FileHash -LiteralPath $zipPath).Hash
+        EngineAssociation = $association
+        EngineBuild = $version
+        SML = $sml.SemVersion
+        Wwise = (Get-Content -LiteralPath (Join-Path $projectDir 'Plugins/Wwise/Wwise.uplugin') -Raw | ConvertFrom-Json).VersionName
+        Packages = @($artifacts)
+    }
+    $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $work 'build-receipt.json')
+    $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot "dist/$versionName")
+    Get-ChildItem -LiteralPath $work -File | Copy-Item -Destination $dist.FullName -Force
+    # Keep the original upload path current only after both the build and its checks succeeded.
+    $latest = Join-Path $dist.Parent.FullName 'FactoryModPanel.zip'
+    $temp = Join-Path $dist.Parent.FullName ("FactoryModPanel." + [guid]::NewGuid().ToString('N') + ".tmp")
+    try {
+        Copy-Item -LiteralPath (Join-Path $dist.FullName 'FactoryModPanel.zip') -Destination $temp
+        [IO.File]::Move($temp, $latest, $true)
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+    Get-ChildItem -LiteralPath $dist -File | Select-Object Name,Length
+} finally { $lock.Dispose() }

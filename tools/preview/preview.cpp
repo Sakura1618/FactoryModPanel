@@ -1,6 +1,6 @@
 // Offline renderer for the shared mod panel.
 //
-// It compiles the real drawing code (src/Panel.cpp) against a GDI+ canvas that
+// It compiles the real drawing code (Panel.cpp) against a GDI+ canvas that
 // implements the same four primitives the game provides, so the interface can be
 // reviewed without launching the game. Panel internals are readable here on
 // purpose: scenarios address rows and hit boxes by id instead of by pixel.
@@ -31,6 +31,7 @@
 #include "Panel.h"
 #undef private
 
+#include "PreviewPlatform.h"
 #include "Panel.cpp"
 #include "FactoryModPanelClient.h"
 
@@ -784,6 +785,25 @@ void CheckControls() {
         panel.Key(PanelKey::Back);
         draw();
         Require(!panel.IsSettings(panel.current_) && panel.rowFirst_ == first, "Back lost page or scroll position");
+        panel.SetStandardPages({{"ConfigTest", L"Standard configuration"}});
+        Require(panel.Select("FactoryModPanel.SML", "ConfigTest") == FMP_OK, "missing SML configuration page");
+        draw();
+        const Rect editor = panel.EditorBounds();
+        struct BackgroundSample { Point center; int fills{}; float alpha{}; };
+        BackgroundSample sample{{editor.x + editor.w / 2, editor.y + editor.h / 2}};
+        Canvas measured = canvas;
+        measured.context = &sample;
+        measured.rect = [](void* context, Rect rect, uint32_t color, float opacity) {
+            auto& result = *static_cast<BackgroundSample*>(context);
+            if (color == Fmp::PanelBodyColor && rect.Contains(result.center)) {
+                ++result.fills;
+                result.alpha = opacity;
+            }
+        };
+        panel.transparency_ = 20;
+        panel.Draw(measured, size.x, size.y, {-1, -1});
+        Require(sample.fills == 1 && std::abs(sample.alpha - 0.8f) < 0.001f,
+                "the native configuration editor needs the same background opacity as the panel");
     }
 }
 
