@@ -1,0 +1,109 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FMP_API_V1 1u
+#define FMP_API_V2 2u
+#define FMP_GET_API_SYMBOL "FactoryModPanel_GetApi"
+#define FMP_WINDOWS_MODULE L"FactoryGameSteam-FactoryModPanel-Win64-Shipping.dll"
+
+// All strings are UTF-16 on Windows. IDs use ASCII letters, digits, '.', '_' or '-'.
+typedef enum FmpRowType {
+    FMP_SECTION = 0,
+    FMP_TEXT = 1,
+    FMP_TOGGLE = 2,
+    FMP_BUTTON = 3,
+    FMP_SLIDER = 4,
+    FMP_CHOICE = 5,
+    FMP_INPUT = 6,                  // API v2, inline single-line text input.
+    FMP_PROGRESS = 7                // API v2, read-only value in [0, 1].
+} FmpRowType;
+
+typedef enum FmpInputFlags {
+    FMP_INPUT_MASKED = 1            // Hide characters on screen and disallow copying.
+} FmpInputFlags;
+
+typedef enum FmpResult {
+    FMP_OK = 0,
+    FMP_INVALID_ARGUMENT = 1,
+    FMP_ALREADY_REGISTERED = 2,
+    FMP_NOT_FOUND = 3,
+    FMP_NOT_AVAILABLE = 4,
+    FMP_WRONG_THREAD = 5,
+    FMP_BUSY = 6
+} FmpResult;
+
+typedef struct FmpRow {
+    uint32_t size;
+    uint32_t type;
+    const char* id;                 // Required and unique within the page for interactive rows.
+    const wchar_t* label;
+    const wchar_t* description;    // Optional.
+    const wchar_t* button_text;    // Optional for buttons.
+    double value;                  // Toggle: 0/1. Choice: zero-based index. Slider: current value.
+    double minimum;                // Slider only.
+    double maximum;
+    double step;                   // Positive; used by both pointer and keyboard.
+    const wchar_t* const* choices; // Choice only.
+    uint32_t choice_count;
+    int32_t disabled;
+    const wchar_t* text;            // Input value, or progress value label. API v2.
+    uint32_t text_limit;            // Input max characters, 0 uses 64. Maximum 256.
+    uint32_t input_flags;           // FmpInputFlags.
+} FmpRow;
+
+typedef struct FmpWriter {
+    uint32_t size;
+    void* context;
+    FmpResult (*add)(void* context, const FmpRow* row);
+    const wchar_t* language;       // Effective panel language (e.g. zh-Hans or en), valid during build.
+} FmpWriter;
+
+typedef struct FmpEvent {
+    uint32_t size;
+    uint32_t type;
+    const char* row_id;
+    double value;                  // New value, or zero for a button. Store it in your mod.
+    const wchar_t* text;            // Submitted input, borrowed for this callback. API v2.
+} FmpEvent;
+
+typedef struct FmpPage {
+    uint32_t size;
+    const char* mod_id;            // Use your SML mod reference.
+    const char* page_id;
+    const char* category_id;       // Shared by pages in a group. Includes your mod ID by convention.
+    const wchar_t* category;
+    const wchar_t* title;
+    const wchar_t* description;    // Optional.
+    int32_t category_order;        // Lower values appear first.
+    int32_t page_order;
+    void* user_data;
+    void (*build)(void* user_data, const FmpWriter* writer);
+    void (*on_event)(void* user_data, const FmpEvent* event);
+} FmpPage;
+
+typedef struct FmpApi {
+    uint32_t size;
+    uint32_t version;
+    FmpResult (*register_page)(const FmpPage* page);
+    FmpResult (*unregister_page)(const char* mod_id, const char* page_id);
+    FmpResult (*refresh_page)(const char* mod_id, const char* page_id);
+    FmpResult (*open_page)(const char* mod_id, const char* page_id); // Both NULL opens the last page.
+    FmpResult (*close_panel)(void);
+    int32_t (*is_open)(void);
+    const wchar_t* (*language)(void);  // Effective panel language. Borrowed; read on the game thread.
+    FmpResult (*set_blocked)(const char* mod_id, int32_t blocked); // API v2. Release when your full-screen UI closes.
+} FmpApi;
+
+#define FMP_API_V1_SIZE offsetof(FmpApi, set_blocked)
+
+typedef const FmpApi* (*FmpGetApiFn)(uint32_t version);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,706 @@
+// Offline renderer for the shared mod panel.
+//
+// It compiles the real drawing code (src/Panel.cpp) against a GDI+ canvas that
+// implements the same four primitives the game provides, so the interface can be
+// reviewed without launching the game. Panel internals are readable here on
+// purpose: scenarios address rows and hit boxes by id instead of by pixel.
+//
+//   tools\preview\build.cmd
+//   tools\preview\preview.exe [output directory]
+
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#define private public
+#include "Panel.h"
+#undef private
+
+#include "Panel.cpp"
+
+namespace {
+
+using namespace Gdiplus;
+using Fmp::Canvas;
+using Fmp::Panel;
+using Fmp::Point;
+using Fmp::Rect;
+
+bool WideChar(wchar_t ch) { return ch >= 0x2e80; }
+
+struct Run {
+    size_t begin, end;
+    bool wide;
+};
+
+std::vector<Run> SplitRuns(std::wstring_view text) {
+    std::vector<Run> runs;
+    size_t index = 0;
+    while (index < text.size()) {
+        const bool wide = WideChar(text[index]);
+        size_t next = index + 1;
+        while (next < text.size() && WideChar(text[next]) == wide) ++next;
+        runs.push_back({index, next, wide});
+        index = next;
+    }
+    return runs;
+}
+
+class Painter {
+public:
+    Painter(int width, int height) : bitmap_(width, height) {
+        graphics_ = Graphics::FromImage(&bitmap_);
+        graphics_->SetSmoothingMode(SmoothingModeAntiAlias);
+        graphics_->SetTextRenderingHint(TextRenderingHintAntiAlias);
+        wide_ = std::make_unique<FontFamily>(L"Microsoft YaHei UI");
+        latin_ = std::make_unique<FontFamily>(L"Segoe UI");
+        format_ = std::make_unique<StringFormat>(StringFormat::GenericTypographic());
+        format_->SetFormatFlags(format_->GetFormatFlags() & ~StringFormatFlagsMeasureTrailingSpaces);
+        Font probe(latin_.get(), 64.0f, FontStyleRegular, UnitPixel);
+        RectF bounds;
+        graphics_->MeasureString(L"Hg", 2, &probe, PointF(0, 0), format_.get(), &bounds);
+        baseHeight_ = bounds.Height;
+    }
+
+    void Scene() {
+        LinearGradientBrush sky(Gdiplus::Rect(0, 0, bitmap_.GetWidth(), bitmap_.GetHeight()),
+                                Color(255, 96, 112, 128), Color(255, 40, 46, 52), LinearGradientModeVertical);
+        graphics_->FillRectangle(&sky, 0, 0, bitmap_.GetWidth(), bitmap_.GetHeight());
+        SolidBrush steel(Color(255, 128, 142, 154));
+        SolidBrush dark(Color(255, 62, 70, 78));
+        SolidBrush glow(Color(255, 236, 148, 62));
+        SolidBrush pale(Color(255, 196, 204, 210));
+        graphics_->FillRectangle(&steel, 0, 120, 320, 460);
+        graphics_->FillRectangle(&dark, 250, 180, 520, 300);
+        graphics_->FillRectangle(&steel, 900, 60, 380, 520);
+        graphics_->FillRectangle(&glow, 1180, 0, 26, 900);
+        graphics_->FillRectangle(&pale, 1206, 0, 8, 900);
+        for (int i = 0; i < 10; ++i) {
+            graphics_->FillRectangle(&dark, 330 + i * 78, 836, 64, 64);
+            graphics_->FillRectangle(&steel, 334 + i * 78, 840, 56, 56);
+        }
+        graphics_->FillRectangle(&dark, 1190, 60, 230, 120);
+        graphics_->FillRectangle(&glow, 1190, 60, 230, 4);
+    }
+
+    void Save(const std::wstring& path) {
+        UINT count = 0, size = 0;
+        GetImageEncodersSize(&count, &size);
+        std::vector<BYTE> buffer(size);
+        auto* codecs = reinterpret_cast<ImageCodecInfo*>(buffer.data());
+        GetImageEncoders(count, size, codecs);
+        for (UINT i = 0; i < count; ++i) {
+            if (std::wcscmp(codecs[i].MimeType, L"image/png") != 0) continue;
+            bitmap_.Save(path.c_str(), &codecs[i].Clsid, nullptr);
+            return;
+        }
+    }
+
+    Canvas CanvasFor() { return {this, Rect, Line, Text, Measure}; }
+
+private:
+    Font* FontFor(bool wide, float size) {
+        const int key = (wide ? 100000 : 0) + static_cast<int>(std::lround(size * 4));
+        const auto found = fonts_.find(key);
+        if (found != fonts_.end()) return found->second.get();
+        const float em = 64.0f * size / baseHeight_;
+        auto font = std::make_unique<Font>(wide ? wide_.get() : latin_.get(), em, FontStyleRegular, UnitPixel);
+        Font* raw = font.get();
+        fonts_.emplace(key, std::move(font));
+        return raw;
+    }
+
+    float MeasureRun(std::wstring_view text, Font* font) {
+        RectF bounds;
+        graphics_->MeasureString(text.data(), static_cast<INT>(text.size()), font, PointF(0, 0),
+                                 format_.get(), &bounds);
+        return bounds.Width;
+    }
+
+    static Color Tone(uint32_t rgb, float opacity) {
+        const BYTE alpha = static_cast<BYTE>(std::clamp(opacity, 0.0f, 1.0f) * 255.0f + 0.5f);
+        return Color(alpha, static_cast<BYTE>((rgb >> 16) & 255), static_cast<BYTE>((rgb >> 8) & 255),
+                     static_cast<BYTE>(rgb & 255));
+    }
+
+    static void Rect(void* context, Fmp::Rect r, uint32_t rgb, float opacity) {
+        auto& painter = *static_cast<Painter*>(context);
+        if (r.w <= 0 || r.h <= 0) return;
+        SolidBrush brush(Tone(rgb, opacity));
+        painter.graphics_->FillRectangle(&brush, r.x, r.y, r.w, r.h);
+    }
+
+    static void Line(void* context, Point a, Point b, uint32_t rgb, float thickness) {
+        auto& painter = *static_cast<Painter*>(context);
+        Pen pen(Tone(rgb, 1.0f), std::max(1.0f, thickness));
+        painter.graphics_->DrawLine(&pen, a.x, a.y, b.x, b.y);
+    }
+
+    static void Text(void* context, Point at, std::wstring_view text, float size, uint32_t rgb) {
+        auto& painter = *static_cast<Painter*>(context);
+        SolidBrush brush(Tone(rgb, 1.0f));
+        float x = at.x;
+        for (const Run& run : SplitRuns(text)) {
+            Font* font = painter.FontFor(run.wide, size);
+            const std::wstring_view part = text.substr(run.begin, run.end - run.begin);
+            painter.graphics_->DrawString(part.data(), static_cast<INT>(part.size()), font,
+                                          PointF(x, at.y), painter.format_.get(), &brush);
+            x += painter.MeasureRun(part, font);
+        }
+    }
+
+    static Point Measure(void* context, std::wstring_view text, float size) {
+        auto& painter = *static_cast<Painter*>(context);
+        float width = 0;
+        for (const Run& run : SplitRuns(text)) {
+            width += painter.MeasureRun(text.substr(run.begin, run.end - run.begin),
+                                        painter.FontFor(run.wide, size));
+        }
+        return {width, size};
+    }
+
+    Bitmap bitmap_;
+    Graphics* graphics_{};
+    std::unique_ptr<FontFamily> wide_, latin_;
+    std::unique_ptr<StringFormat> format_;
+    std::map<int, std::unique_ptr<Font>> fonts_;
+    float baseHeight_ = 64.0f;
+};
+
+struct Fake {
+    bool sampling = true;
+    double interval = 45;
+    int detail = 2;
+    int clicks = 1;
+    std::wstring minutes = L"12.5";
+    std::wstring secret = L"factory";
+    double progress = 0.62;
+    double load = 0.18;
+    std::vector<std::pair<std::string, double>> events;
+};
+
+FmpRow MakeRow(uint32_t type, const char* id, const wchar_t* label, const wchar_t* description = nullptr) {
+    FmpRow row{};
+    row.size = sizeof(row);
+    row.type = type;
+    row.id = id;
+    row.label = label;
+    row.description = description;
+    return row;
+}
+
+void BuildMonitor(void* data, const FmpWriter* writer) {
+    const auto& fake = *static_cast<Fake*>(data);
+    FmpRow row = MakeRow(FMP_SECTION, nullptr, L"采样");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TOGGLE, "sample", L"启用采样", L"开启后可以手动记录一笔示例采样。");
+    row.value = fake.sampling;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SLIDER, "interval", L"采样间隔（秒）", L"拖动滑块，或选中后按左右方向键。");
+    row.minimum = 15;
+    row.maximum = 60;
+    row.step = 1;
+    row.value = fake.interval;
+    writer->add(writer->context, &row);
+    static const wchar_t* levels[] = {L"简单", L"标准", L"详细"};
+    row = MakeRow(FMP_CHOICE, "detail", L"记录详细度", L"选择示例记录的输出级别。");
+    row.choices = levels;
+    row.choice_count = 3;
+    row.value = fake.detail;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SECTION, nullptr, L"操作");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "record", L"记录一笔采样", L"本次会话已记录 1 笔。");
+    row.button_text = L"运行采样";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"最近一次记录", L"12:05:44 · 详细 · 间隔 45 秒");
+    writer->add(writer->context, &row);
+}
+
+void BuildLog(void* data, const FmpWriter* writer) {
+    const auto& fake = *static_cast<Fake*>(data);
+    FmpRow row = MakeRow(FMP_SECTION, nullptr, L"事件记录");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"本次会话", L"共 1 条事件，最近一条在 12:05:44。");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_PROGRESS, "window", L"采样窗口", L"距离下一次自动采样");
+    row.value = fake.load;
+    row.text = L"约 8 秒";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "clear", L"清空事件记录", L"清空后无法恢复。");
+    row.button_text = L"清空";
+    writer->add(writer->context, &row);
+}
+
+void BuildControl(void* data, const FmpWriter* writer) {
+    const auto& fake = *static_cast<Fake*>(data);
+    FmpRow row = MakeRow(FMP_TEXT, nullptr, L"持续模式 · 已额外推进 11.512 工厂分钟",
+                         L"现时耗时 0.04 分钟 · 平均 +290.17× · 每 0.02 分钟汇报");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_PROGRESS, "advance", L"推进进度", L"目标 33.00 分钟");
+    row.value = fake.progress;
+    row.text = L"34.9%";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "stop", L"结束当前快进", L"保留已推进的工厂时间。也可按 F7 停止。");
+    row.button_text = L"停止";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SECTION, nullptr, L"精确分钟");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_INPUT, "minutes", L"推进分钟数", L"输入 0.01 到 240 之间的数值。");
+    row.text = fake.minutes.c_str();
+    row.text_limit = 24;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "start", L"按输入推进", L"推进完成后自动停止。");
+    row.button_text = L"开始推进";
+    writer->add(writer->context, &row);
+}
+
+void BuildMetrics(void*, const FmpWriter* writer) {
+    FmpRow row = MakeRow(FMP_TEXT, nullptr, L"数据来源", L"单人游戏 · 本地计量");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"世界 Tick", L"24.0 TPS · 平均 3.23 ms/tick · 峰值 5.30 ms");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"工厂子步", L"48.0 TPS · 平均 0.13 ms/步 · 峰值 0.49 ms");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"工厂模拟",
+                  L"1.001× 模拟速度 · 平均步长 20.85 ms · 24.0 次调度/秒 · 保留 100% 时间");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"工厂步长设置", L"目标 33.00 ms · 每次 Tick 最多 2 个子步");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"网络刷新", L"当前为单人世界");
+    writer->add(writer->context, &row);
+}
+
+void BuildTelemetry(void*, const FmpWriter* writer) {
+    FmpRow row = MakeRow(FMP_SECTION, nullptr, L"显示");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TOGGLE, "hud", L"显示计量 HUD", L"在屏幕左上角显示实时计量。");
+    row.value = 1;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SLIDER, "opacity", L"HUD 不透明度", L"调整计量 HUD 的整体透明度。");
+    row.minimum = 10;
+    row.maximum = 100;
+    row.step = 5;
+    row.value = 85;
+    writer->add(writer->context, &row);
+    static const wchar_t* corners[] = {L"左上", L"右上", L"左下", L"右下"};
+    row = MakeRow(FMP_CHOICE, "corner", L"HUD 位置", L"选择计量 HUD 所在的屏幕角落。");
+    row.choices = corners;
+    row.choice_count = 4;
+    row.value = 0;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SECTION, nullptr, L"遥测");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_INPUT, "token", L"遥测令牌", L"用于上报的访问令牌。");
+    row.text = L"factory";
+    row.input_flags = FMP_INPUT_MASKED;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"上报状态", L"已连接 · 最近一次上报在 3 秒前");
+    writer->add(writer->context, &row);
+}
+
+void BuildScroll(void*, const FmpWriter* writer) {
+    FmpRow row = MakeRow(FMP_SECTION, nullptr, L"Rows for scroll validation");
+    writer->add(writer->context, &row);
+    for (int i = 0; i < 32; ++i) {
+        const std::string id = "row-" + std::to_string(i);
+        const std::wstring label = L"Probe button " + std::to_wstring(i);
+        row = MakeRow(FMP_BUTTON, id.c_str(), label.c_str());
+        row.button_text = L"Run";
+        writer->add(writer->context, &row);
+    }
+}
+
+void BuildControls(void* data, const FmpWriter* writer) {
+    const auto& fake = *static_cast<Fake*>(data);
+    FmpRow row = MakeRow(FMP_SECTION, nullptr, L"Every control");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TOGGLE, "toggle", L"Enabled", L"A switch with a description.");
+    row.value = 1;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TOGGLE, "toggle-off", L"Disabled switch", L"This row cannot be changed.");
+    row.disabled = 1;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SLIDER, "slider", L"Sample interval");
+    row.minimum = 15;
+    row.maximum = 60;
+    row.step = 1;
+    row.value = fake.interval;
+    writer->add(writer->context, &row);
+    static const wchar_t* levels[] = {L"Simple", L"Standard", L"Detailed", L"Verbose", L"Trace",
+                                      L"Debug", L"Extreme", L"Insane", L"Custom"};
+    row = MakeRow(FMP_CHOICE, "choice", L"Verbosity", L"Nine options so the menu scrolls.");
+    row.choices = levels;
+    row.choice_count = 9;
+    row.value = 2;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_INPUT, "input", L"Minutes", L"Inline single line input.");
+    row.text = fake.minutes.c_str();
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_INPUT, "masked", L"Token", L"Masked input, copying is disabled.");
+    row.text = fake.secret.c_str();
+    row.input_flags = FMP_INPUT_MASKED;
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_PROGRESS, "progress", L"Advance", L"Read only meter.");
+    row.value = fake.progress;
+    row.text = L"34.9%";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "button", L"Run the thing", L"A button with a description.");
+    row.button_text = L"Run";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_BUTTON, "button-bare", L"Button without description");
+    row.button_text = L"Execute";
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"Read only text", L"A long value that has to be truncated when it does not fit.");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TEXT, nullptr, L"Read only text without description");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_SECTION, nullptr, L"Long labels");
+    writer->add(writer->context, &row);
+    row = MakeRow(FMP_TOGGLE, "long", L"A very long label that should be truncated with an ellipsis when it does not fit",
+                  L"An equally long description that also has to be truncated so the row stays readable.");
+    row.value = 0;
+    writer->add(writer->context, &row);
+}
+
+void BuildEmpty(void*, const FmpWriter*) {}
+
+void BuildBroken(void*, const FmpWriter*) { throw 1; }
+
+void OnEvent(void* data, const FmpEvent* event) {
+    auto& fake = *static_cast<Fake*>(data);
+    const std::string_view id(event->row_id ? event->row_id : "");
+    fake.events.emplace_back(std::string(id), event->value);
+    if (id == "sample") fake.sampling = event->value != 0;
+    else if (id == "interval" || id == "slider") fake.interval = event->value;
+    else if (id == "detail" || id == "choice") fake.detail = static_cast<int>(event->value);
+    else if (id == "record") ++fake.clicks;
+    else if (id == "minutes") fake.minutes = event->text ? event->text : L"";
+    else if (id == "input") fake.minutes = event->text ? event->text : L"";
+}
+
+void RegisterPages(Panel& panel, Fake& fake) {
+    struct Entry {
+        const char* mod;
+        const char* page;
+        const char* group;
+        const wchar_t* category;
+        const wchar_t* title;
+        const wchar_t* description;
+        int categoryOrder;
+        int pageOrder;
+        void (*build)(void*, const FmpWriter*);
+    };
+    const Entry entries[] = {
+        {"Example", "monitor", "Example", L"示例模组", L"产线监控", L"由独立示例模组提供，在这里试用共享控件。", 100, 0, BuildMonitor},
+        {"Example", "log", "Example", L"示例模组", L"事件记录", L"示例采样只累加本次会话的计数。", 100, 1, BuildLog},
+        {"FactoryTickWarp", "control", "FactoryTickWarp", L"工厂快进", L"快进控制", L"推进工厂时间，或结束当前快进。", 200, 0, BuildControl},
+        {"FactoryTickHUD", "metrics", "FactoryTickHUD", L"工厂计量", L"实时计量", L"每秒更新一次世界、工厂和网络样本。", 300, 0, BuildMetrics},
+        {"FactoryTickHUD", "telemetry", "FactoryTickHUD", L"工厂计量", L"显示与遥测", L"调整计量 HUD 的显示与上报。", 300, 1, BuildTelemetry},
+        {"FmpProbe", "scroll", "FmpProbe", L"探针", L"Scroll validation", L"Thirty two rows for scroll checks.", 400, 0, BuildScroll},
+        {"FmpProbe", "controls", "FmpProbe", L"探针", L"All controls", L"Every row type the shared panel supports.", 400, 1, BuildControls},
+        {"FmpProbe", "empty", "FmpProbe", L"探针", L"Empty page", L"A page that registers no rows at all.", 400, 2, BuildEmpty},
+        {"FmpProbe", "broken", "FmpProbe", L"探针", L"Broken page", L"A page whose build callback throws.", 400, 3, BuildBroken},
+    };
+    for (const Entry& entry : entries) {
+        FmpPage page{};
+        page.size = sizeof(page);
+        page.mod_id = entry.mod;
+        page.page_id = entry.page;
+        page.category_id = entry.group;
+        page.category = entry.category;
+        page.title = entry.title;
+        page.description = entry.description;
+        page.category_order = entry.categoryOrder;
+        page.page_order = entry.pageOrder;
+        page.user_data = &fake;
+        page.build = entry.build;
+        page.on_event = OnEvent;
+        panel.Register(&page);
+    }
+}
+
+Point ScreenOf(const Panel& panel, Point design) {
+    return {panel.frame_.x + design.x * panel.scale_, panel.frame_.y + design.y * panel.scale_};
+}
+
+bool HitOf(const Panel& panel, Panel::Target target, int index, Rect& out) {
+    for (const Panel::Hit& hit : panel.hits_) {
+        if (hit.target == target && hit.index == index) {
+            out = hit.rect;
+            return true;
+        }
+    }
+    return false;
+}
+
+int RowIndex(const Panel& panel, std::string_view id) {
+    for (int i = 0; i < static_cast<int>(panel.rows_.size()); ++i) {
+        if (panel.rows_[i].id == id) return i;
+    }
+    return -1;
+}
+
+Point RowPoint(const Panel& panel, std::string_view id, float fractionX = 0.5f, float fractionY = 0.5f) {
+    Rect box{};
+    const int index = RowIndex(panel, id);
+    if (index < 0 || !HitOf(panel, Panel::Target::Row, index, box)) return {-1000, -1000};
+    return ScreenOf(panel, {box.x + box.w * fractionX, box.y + box.h * fractionY});
+}
+
+struct Scenario {
+    std::string name;
+    int width = 1440;
+    int height = 900;
+    std::wstring language = L"zh-Hans";
+    int frames = 90;
+    std::function<void(Panel&, Fake&, const Canvas&, int, int)> prepare;
+    std::function<Point(const Panel&, int)> mouse;
+};
+
+void Refresh(Panel& panel, const Canvas& canvas, int width, int height, Point mouse) {
+    panel.Draw(canvas, static_cast<float>(width), static_cast<float>(height), mouse);
+}
+
+void Render(const Scenario& scenario, const std::filesystem::path& out, const std::wstring& localization) {
+    Painter painter(scenario.width, scenario.height);
+    painter.Scene();
+    Fake fake;
+    Panel panel;
+    panel.Configure(L"", scenario.language, localization);
+    panel.languageOverride_.clear();
+    panel.SetLanguage(scenario.language);
+    RegisterPages(panel, fake);
+    panel.OnOpen();
+    const Canvas canvas = painter.CanvasFor();
+    const Point nowhere{-4000, -4000};
+    Point mouse = scenario.mouse ? scenario.mouse(panel, 0) : nowhere;
+    Refresh(panel, canvas, scenario.width, scenario.height, mouse);
+    if (scenario.prepare) scenario.prepare(panel, fake, canvas, scenario.width, scenario.height);
+    for (int i = 0; i < scenario.frames; ++i) {
+        if (scenario.mouse) mouse = scenario.mouse(panel, i);
+        Refresh(panel, canvas, scenario.width, scenario.height, mouse);
+        if (i + 1 < scenario.frames) Sleep(4);
+    }
+    const std::filesystem::path file = out / (scenario.name + ".png");
+    painter.Save(file.wstring());
+    std::printf("%-22s %4dx%-4d rows=%-3zu nav=%-3zu hits=%-3zu -> %s\n", scenario.name.c_str(), scenario.width,
+                scenario.height, panel.rows_.size(), panel.nav_.size(), panel.hits_.size(), file.string().c_str());
+}
+
+std::vector<Scenario> Scenarios() {
+    std::vector<Scenario> all;
+
+    Scenario settings;
+    settings.name = "01-settings-zh";
+    settings.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FactoryModPanel", "display"); };
+    settings.mouse = [](const Panel& panel, int) {
+        Rect box{};
+        const int index = RowIndex(panel, "contrast");
+        if (index < 0 || !HitOf(panel, Panel::Target::Row, index, box)) return Point{-4000, -4000};
+        return ScreenOf(panel, {box.x + box.w - 60, box.y + box.h / 2});
+    };
+    all.push_back(settings);
+
+    Scenario monitor;
+    monitor.name = "02-monitor-zh";
+    monitor.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("Example", "monitor"); };
+    monitor.mouse = [](const Panel& panel, int) {
+        Rect box{};
+        const int index = RowIndex(panel, "record");
+        if (index < 0 || !HitOf(panel, Panel::Target::Row, index, box)) return Point{-4000, -4000};
+        return ScreenOf(panel, {box.x + box.w - 90, box.y + box.h / 2});
+    };
+    all.push_back(monitor);
+
+    Scenario drag;
+    drag.name = "03-slider-drag-zh";
+    drag.frames = 3;
+    drag.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("Example", "monitor");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        const Point start = RowPoint(panel, "interval", 0.8f, 0.5f);
+        panel.Pointer(start);
+    };
+    drag.mouse = [](const Panel& panel, int) {
+        Rect box{};
+        const int index = RowIndex(panel, "interval");
+        if (index < 0 || !HitOf(panel, Panel::Target::Row, index, box)) return Point{-4000, -4000};
+        return ScreenOf(panel, {box.x + box.w - 140, box.y + box.h / 2});
+    };
+    all.push_back(drag);
+
+    Scenario metrics;
+    metrics.name = "04-metrics-zh";
+    metrics.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FactoryTickHUD", "metrics"); };
+    all.push_back(metrics);
+
+    Scenario controls;
+    controls.name = "05-controls-en";
+    controls.language = L"en";
+    controls.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("FmpProbe", "controls");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        panel.Pointer(RowPoint(panel, "choice", 0.8f, 0.5f));
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        panel.Wheel(RowPoint(panel, "choice", 0.8f, 0.5f), 2);
+    };
+    all.push_back(controls);
+
+    Scenario editing;
+    editing.name = "06-input-editing-en";
+    editing.language = L"en";
+    editing.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("FmpProbe", "controls");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        const Point at = RowPoint(panel, "input", 0.6f, 0.5f);
+        panel.Pointer(at);
+        panel.Character(L'7');
+        panel.Character(L'.');
+        panel.Character(L'5');
+    };
+    all.push_back(editing);
+
+    Scenario hant;
+    hant.name = "07-telemetry-hant";
+    hant.language = L"zh-Hant";
+    hant.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FactoryTickHUD", "telemetry"); };
+    all.push_back(hant);
+
+    Scenario scroll;
+    scroll.name = "08-scroll-zh";
+    scroll.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("FmpProbe", "scroll");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        panel.Wheel(ScreenOf(panel, {600, 350}), 11);
+    };
+    all.push_back(scroll);
+
+    Scenario compact;
+    compact.name = "09-compact-1280x720";
+    compact.width = 1280;
+    compact.height = 720;
+    compact.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("Example", "monitor"); };
+    all.push_back(compact);
+
+    Scenario ultrawide;
+    ultrawide.name = "10-ultrawide-2560x1080";
+    ultrawide.width = 2560;
+    ultrawide.height = 1080;
+    ultrawide.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) {
+        panel.Select("FactoryTickWarp", "control");
+    };
+    all.push_back(ultrawide);
+
+    Scenario opening;
+    opening.name = "11-opening-zh";
+    opening.frames = 1;
+    opening.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("Example", "monitor"); };
+    all.push_back(opening);
+
+    Scenario empty;
+    empty.name = "12-empty-zh";
+    empty.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FmpProbe", "empty"); };
+    all.push_back(empty);
+
+    Scenario broken;
+    broken.name = "13-failed-zh";
+    broken.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FmpProbe", "broken"); };
+    all.push_back(broken);
+
+    Scenario contrast;
+    contrast.name = "14-high-contrast-en";
+    contrast.language = L"en";
+    contrast.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) {
+        panel.highContrast_ = true;
+        panel.Select("FmpProbe", "controls");
+    };
+    contrast.mouse = [](const Panel& panel, int) { return RowPoint(panel, "choice", 0.8f, 0.5f); };
+    all.push_back(contrast);
+
+    Scenario language;
+    language.name = "15-language-en";
+    language.language = L"zh-Hans";
+    language.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("FactoryModPanel", "display");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        panel.Pointer(RowPoint(panel, "language", 0.8f, 0.5f));
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        const int row = RowIndex(panel, "language");
+        int english = -1;
+        if (row >= 0) {
+            for (int i = 0; i < static_cast<int>(panel.rows_[row].choices.size()); ++i) {
+                if (panel.rows_[row].choices[i] == L"English") english = i;
+            }
+        }
+        Rect option{};
+        if (english >= 0 && HitOf(panel, Panel::Target::Option, english, option)) {
+            panel.Pointer(ScreenOf(panel, {option.x + option.w * 0.5f, option.y + option.h * 0.5f}));
+        }
+    };
+    all.push_back(language);
+
+    Scenario japanese;
+    japanese.name = "16-settings-ja";
+    japanese.language = L"ja";
+    japanese.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) {
+        panel.Select("FactoryModPanel", "display");
+    };
+    all.push_back(japanese);
+
+    Scenario russian;
+    russian.name = "17-settings-ru";
+    russian.language = L"ru-RU";
+    russian.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) {
+        panel.Select("FactoryModPanel", "display");
+    };
+    all.push_back(russian);
+
+    Scenario listed;
+    listed.name = "18-language-list";
+    listed.language = L"zh-Hans";
+    listed.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
+        panel.Select("FactoryModPanel", "display");
+        Refresh(panel, canvas, width, height, {-4000, -4000});
+        panel.Pointer(RowPoint(panel, "language", 0.8f, 0.5f));
+    };
+    all.push_back(listed);
+
+    return all;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    GdiplusStartupInput startup;
+    ULONG_PTR token = 0;
+    GdiplusStartup(&token, &startup, nullptr);
+    const std::filesystem::path out = argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("preview");
+    std::filesystem::create_directories(out);
+    wchar_t module[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, module, MAX_PATH);
+    const std::wstring localization =
+        (std::filesystem::path(module).parent_path().parent_path().parent_path() / L"Localization").wstring();
+    const std::vector<Scenario> scenarios = Scenarios();
+    const std::string filter = argc > 2 ? argv[2] : "";
+    for (const Scenario& scenario : scenarios) {
+        if (!filter.empty() && scenario.name.find(filter) == std::string::npos) continue;
+        Render(scenario, out, localization);
+    }
+    GdiplusShutdown(token);
+    return 0;
+}

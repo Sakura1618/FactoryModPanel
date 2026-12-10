@@ -1,0 +1,20 @@
+{
+  "FileVersion": 3,
+  "Version": 0,
+  "VersionName": "0.1.6",
+  "SemVersion": "0.1.6",
+  "GameVersion": "523335",
+  "FriendlyName": "Factory Mod Panel",
+  "Description": "Shared in-game sidebar and controls for Satisfactory mods.",
+  "Category": "Library",
+  "CreatedBy": "Factory Mod Panel contributors",
+  "CanContainContent": false,
+  "Installed": true,
+  "RequiredOnRemote": false,
+  "Modules": [
+    { "Name": "FactoryModPanel", "Type": "ClientOnly", "LoadingPhase": "PostDefault", "PlatformAllowList": ["Win64"] }
+  ],
+  "Plugins": [
+    { "Name": "SML", "SemVersion": "^3.12.1", "Enabled": true }
+  ]
+}

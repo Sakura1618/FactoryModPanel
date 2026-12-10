@@ -1,0 +1,19 @@
+{
+  "FileVersion": 3,
+  "Version": 0,
+  "VersionName": "0.1.1",
+  "SemVersion": "0.1.1",
+  "GameVersion": "523335",
+  "FriendlyName": "Factory Mod Panel Example",
+  "Description": "An independent example mod that contributes pages to Factory Mod Panel.",
+  "Category": "Library",
+  "CanContainContent": false,
+  "Installed": true,
+  "RequiredOnRemote": false,
+  "Modules": [
+    { "Name": "FactoryModPanelExample", "Type": "ClientOnly", "LoadingPhase": "PostEngineInit", "PlatformAllowList": ["Win64"] }
+  ],
+  "Plugins": [
+    { "Name": "FactoryModPanel", "SemVersion": "^0.1.6", "Enabled": true }
+  ]
+}
