@@ -1,5 +1,6 @@
 #include "FactoryModPanel.h"
 #include "UnrealModule.h"
+#include "FactoryModPanelClient.h"
 #include <string>
 #include <string_view>
 
@@ -14,62 +15,28 @@ struct ExampleSettings {
     double interval = 15;
     int detail = 1;
     int samples = 0;
+    int batch = 1;
 };
 
 bool Chinese(const wchar_t* locale) { return std::wstring_view(locale).starts_with(L"zh"); }
 
 void BuildControls(void* data, const FmpWriter* writer) {
     const auto& state = *static_cast<ExampleSettings*>(data);
-    const bool zh = Chinese(writer->language);
-    FmpRow row{};
-    row.size = sizeof(row);
-    row.type = FMP_SECTION;
-    row.label = zh ? L"采样" : L"Sampling";
-    writer->add(writer->context, &row);
-
-    row.type = FMP_TOGGLE;
-    row.id = "sampling";
-    row.label = zh ? L"启用采样" : L"Enable sampling";
-    row.description = zh ? L"开启后可以手动记录一笔示例采样。" : L"Enable the action that records a sample event.";
-    row.value = state.sampling;
-    writer->add(writer->context, &row);
-
-    row.type = FMP_SLIDER;
-    row.id = "interval";
-    row.label = zh ? L"采样间隔（秒）" : L"Interval (seconds)";
-    row.description = zh ? L"拖动滑块后松开以应用。" : L"Drag the thumb and release to apply.";
-    row.minimum = 5;
-    row.maximum = 60;
-    row.step = 5;
-    row.value = state.interval;
-    writer->add(writer->context, &row);
-
-    const wchar_t* const choicesZh[] = {L"精简", L"标准", L"详细"};
-    const wchar_t* const choicesEn[] = {L"Compact", L"Standard", L"Detailed"};
-    row.type = FMP_CHOICE;
-    row.id = "detail";
-    row.label = zh ? L"记录详细度" : L"Report detail";
-    row.description = zh ? L"选择示例记录的输出级别。" : L"Choose the level of detail for the example report.";
-    row.value = state.detail;
-    row.choices = zh ? choicesZh : choicesEn;
-    row.choice_count = 3;
-    writer->add(writer->context, &row);
-
-    row.type = FMP_SECTION;
-    row.id = nullptr;
-    row.label = zh ? L"操作" : L"Actions";
-    row.description = nullptr;
-    writer->add(writer->context, &row);
-
-    row.type = FMP_BUTTON;
-    row.id = "sample";
-    row.label = zh ? L"记录一笔采样" : L"Record a sample";
-    const std::wstring count = (zh ? std::wstring(L"本次会话已记录 ") : std::wstring(L"Recorded this session: ")) +
-                               std::to_wstring(state.samples) + (zh ? L" 笔。" : L".");
-    row.description = count.c_str();
-    row.button_text = zh ? L"运行采样" : L"Run sample";
-    row.disabled = !state.sampling;
-    writer->add(writer->context, &row);
+    namespace C = FmpClient::Controls;
+    const FmpClient::Form form(writer);
+    form.Section(form.L(L"Sampling", L"采样"));
+    form.Pair(C::Toggle("sampling", form.L(L"Enable sampling", L"启用采样"), state.sampling),
+              C::Stepper("batch", form.L(L"Samples per batch", L"每批采样数"), state.batch, 1, 10, 1));
+    const wchar_t* modes[] = {form.L(L"Compact", L"精简"), form.L(L"Standard", L"标准"), form.L(L"Detailed", L"详细")};
+    form.Pair(C::Slider("interval", form.L(L"Sample interval", L"采样间隔"), state.interval, 5, 60, 5, form.L(L" s", L" 秒")),
+              C::Segmented("detail", form.L(L"Report detail", L"记录详细度"), modes, 3, state.detail));
+    form.Section(form.L(L"Session", L"本次会话"));
+    const auto count = std::to_wstring(state.samples);
+    form.Text(form.L(L"Samples recorded", L"已记录采样数"), count.c_str());
+    const FmpButton actions[] = {{"sample", form.L(L"Record batch", L"记录一批"), !state.sampling},
+                                 {"reset", form.L(L"Clear", L"清空"), state.samples == 0},
+                                 {"events", form.L(L"Event log", L"事件记录"), 0}};
+    form.ButtonRow(form.L(L"Actions", L"操作"), actions, 3);
 }
 
 void BuildEvents(void* data, const FmpWriter* writer) {
@@ -97,7 +64,10 @@ void OnEvent(void* data, const FmpEvent* event) {
     if (id == "sampling") state.sampling = event->value != 0;
     else if (id == "interval") state.interval = event->value;
     else if (id == "detail") state.detail = static_cast<int>(event->value);
-    else if (id == "sample" && state.sampling) ++state.samples;
+    else if (id == "batch") state.batch = static_cast<int>(event->value);
+    else if (id == "sample" && state.sampling) state.samples += state.batch;
+    else if (id == "reset") state.samples = 0;
+    else if (id == "events") panel->open_page(Mod, Events);
     else if (id == "controls") panel->open_page(Mod, Settings);
 }
 
@@ -106,9 +76,9 @@ public:
     void StartupModule() override {
         const auto host = GetModuleHandleW(FMP_WINDOWS_MODULE);
         const auto getApi = Unreal::Symbol<FmpGetApiFn>(host, FMP_GET_API_SYMBOL);
-        panel = getApi ? getApi(FMP_API_V1) : nullptr;
-        if (!panel || panel->size < FMP_API_V1_SIZE) {
-            OutputDebugStringW(L"FactoryModPanelExample requires Factory Mod Panel API v1.\n");
+        panel = getApi ? getApi(FMP_API_V3) : nullptr;
+        if (!panel || panel->size < sizeof(FmpApi)) {
+            OutputDebugStringW(L"FactoryModPanelExample requires Factory Mod Panel API v3.\n");
             return;
         }
         const bool zh = Chinese(panel->language());
