@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -31,6 +32,7 @@
 #undef private
 
 #include "Panel.cpp"
+#include "FactoryModPanelClient.h"
 
 namespace {
 
@@ -683,9 +685,117 @@ std::vector<Scenario> Scenarios() {
     return all;
 }
 
+void Require(bool test, const char* message) {
+    if (!test) throw std::runtime_error(message);
+}
+
+void CheckControls() {
+    using Fmp::PanelKey;
+    namespace C = FmpClient::Controls;
+    struct Values { double units = 10; int mode = 0; std::wstring input; };
+    const auto build = [](void* data, const FmpWriter* writer) {
+        auto& values = *static_cast<Values*>(data);
+        FmpClient::Form f(writer);
+        auto step = C::Stepper("units", L"Units", values.units, 0, 10, 3, L" kg");
+        const wchar_t* modes[]{L"A", L"B", L"C"};
+        auto choice = C::Segmented("mode", L"Mode", modes, 3, values.mode);
+        Require(f.Pair(step, step) == FMP_INVALID_ARGUMENT, "duplicate ID accepted");
+        Require(f.Pair(step, choice) == FMP_OK, "a rejected pair left half a row");
+        auto legacy = C::Input("input", L"Input", values.input.c_str(), 20);
+        legacy.size = offsetof(FmpRow, buttons);
+        Require(f.Pair(legacy, C::Progress(L"Charge", .5, L"50%")) == FMP_OK, "v2 input prefix rejected");
+        auto old = C::Button("old", L"Old button", L"Run");
+        old.size = offsetof(FmpRow, text);
+        Require(f.Add(old) == FMP_OK, "v1 button prefix rejected");
+        FmpButton actions[]{{"a", L"A", false}, {"b", L"B", true}};
+        auto group = C::Row(FMP_BUTTON_ROW, nullptr, L"Actions");
+        group.size = offsetof(FmpRow, unit);
+        group.buttons = actions;
+        group.button_count = 2;
+        Require(f.Add(group) == FMP_OK, "0.1.7 button row prefix rejected");
+        for (int i = 0; i < 10; ++i) Require(f.Pair(C::Text(L"Left"), C::Text(L"Right")) == FMP_OK, "text pair rejected");
+    };
+    const auto event = [](void* data, const FmpEvent* e) {
+        auto& values = *static_cast<Values*>(data);
+        if (e->type == FMP_STEPPER) values.units = e->value;
+        if (e->type == FMP_SEGMENTED) values.mode = static_cast<int>(e->value);
+        if (e->type == FMP_INPUT) values.input = e->text;
+    };
+    const Canvas canvas{nullptr, [](void*, Rect, uint32_t, float){}, [](void*, Point, Point, uint32_t, float){},
+        [](void*, Point, std::wstring_view, float, uint32_t){}, [](void*, std::wstring_view s, float sz) {
+            return Point{static_cast<float>(s.size()) * sz * .5f, sz};
+        }};
+    for (Point size : {Point{1280,720}, Point{2560,1080}, Point{1080,2340}}) {
+        Values values;
+        Panel panel;
+        panel.Configure(L"", L"en", L"");
+        FmpPage page{sizeof(page), "Probe", "pair", "Probe", L"Probe", L"Controls", nullptr, 0, 0, &values, build, event};
+        Require(panel.Register(&page) == FMP_OK, "registration failed");
+        panel.OnOpen();
+        const auto draw = [&] { panel.Draw(canvas, size.x, size.y, {-10,-10}); };
+        const auto click = [&](Panel::Target target, int index, size_t part = 0) {
+            for (const auto& hit : panel.hits_) {
+                if (hit.target == target && hit.index == index && hit.button == part) {
+                    panel.Pointer(ScreenOf(panel, {hit.rect.x + hit.rect.w/2, hit.rect.y + hit.rect.h/2}));
+                    return;
+                }
+            }
+            throw std::runtime_error("missing click target");
+        };
+        draw();
+        Require(!panel.failed_ && panel.rows_.size() == 26 && panel.nav_.size() == 2, "home page or pair validation failed");
+        click(Panel::Target::Step, 0);
+        draw();
+        Require(values.units == 9, "step down from a partial final step");
+        panel.Key(PanelKey::Right);
+        draw();
+        Require(values.units == 10, "step up to maximum");
+        click(Panel::Target::Segment, 1, 2);
+        draw();
+        Require(values.mode == 2, "right-hand segment event");
+        panel.Key(PanelKey::Next);
+        panel.Key(PanelKey::Activate);
+        panel.Character(L'X');
+        panel.Refresh("Probe", "pair");
+        draw();
+        Require(panel.IsEditing(), "refresh interrupted input");
+        panel.Key(PanelKey::Activate);
+        draw();
+        Require(values.input == L"X", "Enter did not submit input");
+        panel.Wheel(ScreenOf(panel, {500,350}), 99);
+        draw();
+        const int first = panel.rowFirst_;
+        Require(first > 0 && panel.rows_[first].pairStart, "scroll split a pair");
+        click(Panel::Target::Settings, 0);
+        draw();
+        Require(panel.IsSettings(panel.current_) && std::none_of(panel.hits_.begin(), panel.hits_.end(),
+            [](const Panel::Hit& hit) { return hit.target == Panel::Target::Nav; }), "settings leaked mod navigation");
+        const int slider = RowIndex(panel, "transparency");
+        Rect box{};
+        Require(slider >= 0 && HitOf(panel, Panel::Target::Row, slider, box), "missing transparency slider");
+        const Rect track = Fmp::Track(Fmp::Rail(box, false, FMP_SLIDER));
+        const Point endpoint = ScreenOf(panel, {track.x + track.w, track.y});
+        panel.Pointer(endpoint);
+        panel.Draw(canvas, size.x, size.y, endpoint);
+        Require(panel.BackgroundAlpha() == 0 && panel.transparency_ == 0, "drag preview must precede commit");
+        panel.Pointer(endpoint, false);
+        draw();
+        Require(panel.transparency_ == 100, "transparency was not committed");
+        panel.Key(PanelKey::Back);
+        draw();
+        Require(!panel.IsSettings(panel.current_) && panel.rowFirst_ == first, "Back lost page or scroll position");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--check") {
+        try { CheckControls(); }
+        catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
+        std::puts("PASS: v1/v2 row sizes, atomic pairs, pointer and keyboard controls, scrolling, settings and transparency");
+        return 0;
+    }
     GdiplusStartupInput startup;
     ULONG_PTR token = 0;
     GdiplusStartup(&token, &startup, nullptr);
