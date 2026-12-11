@@ -1,10 +1,72 @@
 #include "FactoryPanelWidget.h"
 #include "PanelRuntime.h"
 #include "SFactoryPanel.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/NamedSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
+#include "Components/Spacer.h"
+#include "Components/TextBlock.h"
 #include "Configuration/ConfigManager.h"
+#include "Engine/Font.h"
 #include "Engine/GameInstance.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
+
+namespace {
+// Scope the adjustment to the standard SML row blueprint in this editor instance.
+void FitNativeCheckbox(UWidget* widget) {
+    auto* value = Cast<USizeBox>(widget);
+    if (!value || value->GetFName() != TEXT("PropertySizeBox")) return;
+    auto* row = value->GetTypedOuter<UUserWidget>();
+    if (!row || !row->WidgetTree || row->GetClass()->GetPathName() !=
+        TEXT("/SML/Interface/UI/Menu/Mods/ConfigProperties/Widgets/Container/Widget_CP_Container.Widget_CP_Container_C")) return;
+    auto* editor = value->GetContent();
+    if (auto* slot = Cast<UNamedSlot>(editor)) editor = slot->GetContent();
+    if (!editor || editor->GetClass()->GetPathName() !=
+        TEXT("/SML/Interface/UI/Menu/Mods/ConfigProperties/Widgets/ValueWidgets/Widget_CP_Bool.Widget_CP_Bool_C")) return;
+    auto* valueSlot = Cast<UHorizontalBoxSlot>(value->Slot);
+    if (!valueSlot || valueSlot->GetSize().SizeRule == ESlateSizeRule::Automatic) return;
+    auto* columns = Cast<UHorizontalBox>(value->GetParent());
+    const int valueIndex = columns ? columns->GetChildIndex(value) : INDEX_NONE;
+    if (valueIndex < 2) return;
+    auto* labelBox = Cast<USizeBox>(columns->GetChildAt(valueIndex - 2));
+    auto* spacer = Cast<USpacer>(columns->GetChildAt(valueIndex - 1));
+    auto* boolean = Cast<UUserWidget>(editor);
+    auto* root = boolean && boolean->WidgetTree ? Cast<UHorizontalBox>(boolean->WidgetTree->RootWidget) : nullptr;
+    auto* inner = root && root->GetChildrenCount() == 1 ? Cast<USizeBox>(root->GetChildAt(0)) : nullptr;
+    auto* innerSlot = inner && inner->GetContent() ? Cast<USizeBoxSlot>(inner->GetContent()->Slot) : nullptr;
+    auto* contentSlot = Cast<USizeBoxSlot>(value->GetContent()->Slot);
+    const float side = static_cast<float>(editor->GetDesiredSize().Y);
+    if (!labelBox || !spacer || !innerSlot || !contentSlot || side <= 0) return;
+    constexpr float captionGap = 8;
+    const auto padding = contentSlot->GetPadding();
+    const float checkWidth = side + padding.Left + padding.Right;
+    const float wrapWidth = labelBox->GetMaxDesiredWidth() + value->GetMinDesiredWidth() - checkWidth - captionGap;
+    if (auto* caption = Cast<UTextBlock>(row->WidgetTree->FindWidget(TEXT("NameText"))); caption && wrapWidth > 0) {
+        // Let the text wrap within the space reclaimed from the value column before Slate places the checkbox.
+        caption->SetWrapTextAt(wrapWidth);
+        caption->SetWrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping);
+        labelBox->ClearMaxDesiredWidth();
+    }
+    labelBox->ClearWidthOverride();
+    labelBox->ClearMinDesiredWidth();
+    spacer->SetVisibility(ESlateVisibility::Collapsed);
+    inner->ClearMinDesiredWidth();
+    const auto inset = innerSlot->GetPadding();
+    innerSlot->SetPadding(FMargin(0, inset.Top, 0, inset.Bottom));
+    value->ClearMinDesiredWidth();
+    // The SML boolean editor centers its square checkbox inside the width it receives.
+    value->SetWidthOverride(checkWidth);
+    valueSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+    valueSlot->SetHorizontalAlignment(HAlign_Left);
+    valueSlot->SetPadding(FMargin(captionGap, 0, 0, 0));
+}
+}
 
 UFactoryPanelWidget::UFactoryPanelWidget(const FObjectInitializer& initializer) : Super(initializer) {
     SetIsFocusable(true);
@@ -19,7 +81,10 @@ UFactoryPanelWidget::UFactoryPanelWidget(const FObjectInitializer& initializer) 
 }
 
 TSharedRef<SWidget> UFactoryPanelWidget::RebuildWidget() {
-    SAssignNew(Surface, SFactoryPanel);
+    PanelFont = LoadObject<UFont>(nullptr, TEXT("/Game/FactoryGame/Interface/Font/DescriptionText.DescriptionText"));
+    const auto font = PanelFont ? FSlateFontInfo(PanelFont.Get(), 16, TEXT("Regular"))
+                                : FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 16);
+    SAssignNew(Surface, SFactoryPanel).Font(font);
     return Surface.ToSharedRef();
 }
 
@@ -53,6 +118,13 @@ void UFactoryPanelWidget::NativeTick(const FGeometry& geometry, float deltaTime)
     } else if (ShownMod != mod.data()) {
         SetEditor(UTF8_TO_TCHAR(mod.data()));
     }
+    if (Editor && Editor->WidgetTree) {
+        const auto size = Editor->GetDesiredSize();
+        if (!size.Equals(LastEditorSize, 0.5)) {
+            LastEditorSize = size;
+            Editor->WidgetTree->ForEachWidgetAndDescendants(FitNativeCheckbox);
+        }
+    }
 }
 
 void UFactoryPanelWidget::SetEditor(const FString& mod) {
@@ -61,6 +133,7 @@ void UFactoryPanelWidget::SetEditor(const FString& mod) {
     Scroll.Reset();
     Editor = nullptr;
     ShownMod = mod;
+    LastEditorSize = FVector2D(-1, -1);
     auto& model = Fmp::Runtime::Model();
     model.SetEditorFailed(false);
     if (!Surface || mod.IsEmpty()) return;
@@ -74,7 +147,17 @@ void UFactoryPanelWidget::SetEditor(const FString& mod) {
         return;
     }
     SAssignNew(Scroll, SScrollBox)
-        + SScrollBox::Slot() [ Editor->TakeWidget() ];
+        .ScrollBarPadding(FMargin(2, 0, 0, 0))
+        .ScrollBarThickness(FVector2D(6, 6))
+        .AllowOverscroll(EAllowOverscroll::No)
+        .ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll)
+        + SScrollBox::Slot().HAlign(HAlign_Fill)
+        [
+            SNew(SScaleBox)
+            .Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)
+            .HAlign(HAlign_Fill).VAlign(VAlign_Top)
+            [ Editor->TakeWidget() ]
+        ];
     Scroll->SetScrollOffset(ScrollOffsets.FindRef(mod));
     Surface->SetEditor(Scroll.ToSharedRef());
 }

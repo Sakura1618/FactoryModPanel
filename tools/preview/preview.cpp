@@ -496,6 +496,7 @@ void Render(const Scenario& scenario, const std::filesystem::path& out, const st
     if (scenario.prepare) scenario.prepare(panel, fake, canvas, scenario.width, scenario.height);
     for (int i = 0; i < scenario.frames; ++i) {
         if (scenario.mouse) mouse = scenario.mouse(panel, i);
+        painter.Scene();
         Refresh(panel, canvas, scenario.width, scenario.height, mouse);
         if (i + 1 < scenario.frames) Sleep(4);
     }
@@ -536,14 +537,19 @@ std::vector<Scenario> Scenarios() {
     drag.prepare = [](Panel& panel, Fake&, const Canvas& canvas, int width, int height) {
         panel.Select("Example", "monitor");
         Refresh(panel, canvas, width, height, {-4000, -4000});
-        const Point start = RowPoint(panel, "interval", 0.8f, 0.5f);
-        panel.Pointer(start);
+        const int i = RowIndex(panel, "interval");
+        Rect box{};
+        if (i >= 0 && HitOf(panel, Panel::Target::Row, i, box)) {
+            const Rect track = Fmp::Track(panel.rows_[i].ControlBox(box));
+            panel.Pointer(ScreenOf(panel, {track.x + track.w * 0.5f, track.y + track.h / 2}));
+        }
     };
     drag.mouse = [](const Panel& panel, int) {
         Rect box{};
         const int index = RowIndex(panel, "interval");
         if (index < 0 || !HitOf(panel, Panel::Target::Row, index, box)) return Point{-4000, -4000};
-        return ScreenOf(panel, {box.x + box.w - 140, box.y + box.h / 2});
+        const Rect track = Fmp::Track(panel.rows_[index].ControlBox(box));
+        return ScreenOf(panel, {track.x + track.w * 0.85f, track.y + track.h / 2});
     };
     all.push_back(drag);
 
@@ -714,7 +720,7 @@ void CheckControls() {
         group.buttons = actions;
         group.button_count = 2;
         Require(f.Add(group) == FMP_OK, "0.1.7 button row prefix rejected");
-        for (int i = 0; i < 10; ++i) Require(f.Pair(C::Text(L"Left"), C::Text(L"Right")) == FMP_OK, "text pair rejected");
+        for (int i = 0; i < 32; ++i) Require(f.Pair(C::Text(L"Left"), C::Text(L"Right")) == FMP_OK, "text pair rejected");
     };
     const auto event = [](void* data, const FmpEvent* e) {
         auto& values = *static_cast<Values*>(data);
@@ -726,14 +732,37 @@ void CheckControls() {
         [](void*, Point, std::wstring_view, float, uint32_t){}, [](void*, std::wstring_view s, float sz) {
             return Point{static_cast<float>(s.size()) * sz * .5f, sz};
         }};
-    for (Point size : {Point{1280,720}, Point{2560,1080}, Point{1080,2340}}) {
+    struct Hairline { float minWidth = 100; int edges{}; } stroke;
+    Canvas fractional = canvas;
+    fractional.context = &stroke;
+    fractional.pixelsPerUnit = .8f;
+    fractional.rect = [](void* state, Rect rect, uint32_t, float) {
+        auto& sample = *static_cast<Hairline*>(state);
+        sample.minWidth = std::min({sample.minWidth, rect.w, rect.h});
+        ++sample.edges;
+    };
+    Fmp::Outline(fractional, {4, 46, 174, 29}, Fmp::Ink);
+    Require(stroke.edges == 4 && stroke.minWidth * fractional.pixelsPerUnit >= 1,
+            "all four edges must survive physical pixel rounding below 100% scale");
+    for (Point size : {Point{1280,720}, Point{1440,900}, Point{2560,1080}, Point{3840,2160}, Point{1080,2340}}) {
         Values values;
         Panel panel;
         panel.Configure(L"", L"en", L"");
         FmpPage page{sizeof(page), "Probe", "pair", "Probe", L"Probe", L"Controls", nullptr, 0, 0, &values, build, event};
         Require(panel.Register(&page) == FMP_OK, "registration failed");
         panel.OnOpen();
-        const auto draw = [&] { panel.Draw(canvas, size.x, size.y, {-10,-10}); };
+        const auto drawAt = [&](Point viewport) {
+            panel.Draw(canvas, viewport.x, viewport.y, {-10, -10});
+            const Rect frame = panel.frame_;
+            const float width = std::min(840.0f * panel.scale_, viewport.x - 32 * panel.scale_);
+            Require(std::abs(frame.w - width) < .01f && std::abs(2 * frame.x + frame.w - viewport.x) < .01f,
+                    "native, contributed and settings pages must share the same horizontal edges");
+            Require(std::abs(frame.h - 640 * panel.scale_) < 0.01f &&
+                    std::abs(2 * frame.y + frame.h - viewport.y) < 0.01f &&
+                    frame.y >= 0 && frame.y + frame.h <= viewport.y,
+                    "all pages must share one centered, viewport-scaled height");
+        };
+        const auto draw = [&] { drawAt(size); };
         const auto click = [&](Panel::Target target, int index, size_t part = 0) {
             for (const auto& hit : panel.hits_) {
                 if (hit.target == target && hit.index == index && hit.button == part) {
@@ -744,7 +773,26 @@ void CheckControls() {
             throw std::runtime_error("missing click target");
         };
         draw();
-        Require(!panel.failed_ && panel.rows_.size() == 26 && panel.nav_.size() == 2, "home page or pair validation failed");
+        Require(!panel.failed_ && panel.rows_.size() == 70 && panel.nav_.size() == 2, "home page or pair validation failed");
+        Rect selectedNav{};
+        Require(HitOf(panel, Panel::Target::Nav, 1, selectedNav), "missing selected navigation row");
+        struct BorderSample { std::array<Point, 4> points; std::array<uint32_t, 4> colors{}; };
+        BorderSample border{{ScreenOf(panel, {selectedNav.x + 1, selectedNav.y + selectedNav.h / 2}),
+                             ScreenOf(panel, {selectedNav.x + selectedNav.w - 1, selectedNav.y + selectedNav.h / 2}),
+                             ScreenOf(panel, {selectedNav.x + selectedNav.w / 2, selectedNav.y + 1}),
+                             ScreenOf(panel, {selectedNav.x + selectedNav.w / 2, selectedNav.y + selectedNav.h - 1})}};
+        Canvas outlined = canvas;
+        outlined.context = &border;
+        outlined.rect = [](void* context, Rect rect, uint32_t rgb, float) {
+            auto& sample = *static_cast<BorderSample*>(context);
+            for (size_t i = 0; i < sample.points.size(); ++i)
+                if (rect.Contains(sample.points[i])) sample.colors[i] = rgb;
+        };
+        panel.highContrast_ = true;
+        panel.Draw(outlined, size.x, size.y, ScreenOf(panel, {selectedNav.x + 10, selectedNav.y + 10}));
+        Require(std::all_of(border.colors.begin(), border.colors.end(), [](uint32_t c) { return c == Fmp::Ink; }),
+                "selected sidebar marker covered a side of its hover outline");
+        panel.highContrast_ = false;
         click(Panel::Target::Step, 0);
         draw();
         Require(values.units == 9, "step down from a partial final step");
@@ -771,10 +819,14 @@ void CheckControls() {
         draw();
         Require(panel.IsSettings(panel.current_) && std::none_of(panel.hits_.begin(), panel.hits_.end(),
             [](const Panel::Hit& hit) { return hit.target == Panel::Target::Nav; }), "settings leaked mod navigation");
+        const auto& dim = panel.rows_[RowIndex(panel, "dim")];
+        const auto& contrast = panel.rows_[RowIndex(panel, "contrast")];
+        Require(dim.pairStart && contrast.paired && dim.labelX - dim.fieldX - dim.fieldWidth == 8,
+                "related switches should share a line with the label next to its checkbox");
         const int slider = RowIndex(panel, "transparency");
         Rect box{};
         Require(slider >= 0 && HitOf(panel, Panel::Target::Row, slider, box), "missing transparency slider");
-        const Rect track = Fmp::Track(Fmp::Rail(box, false, FMP_SLIDER));
+        const Rect track = Fmp::Track(panel.rows_[slider].ControlBox(box));
         const Point endpoint = ScreenOf(panel, {track.x + track.w, track.y});
         panel.Pointer(endpoint);
         panel.Draw(canvas, size.x, size.y, endpoint);
@@ -782,10 +834,57 @@ void CheckControls() {
         panel.Pointer(endpoint, false);
         draw();
         Require(panel.transparency_ == 100, "transparency was not committed");
+        const int hotkey = RowIndex(panel, "hotkey");
+        click(Panel::Target::Row, hotkey);
+        draw();
+        Require(panel.IsCapturingKey() && !panel.CaptureKey(0x11) && !panel.CaptureKey(0x1b), "modifier and Esc cannot be primary keys");
+        panel.Key(PanelKey::Back);
+        Require(!panel.IsCapturingKey() && panel.OpenShortcut() == FmpKeys::DefaultPanel, "Esc changed the previous binding");
+        panel.Key(PanelKey::Activate);
+        panel.Refresh("FactoryModPanel", "display");
+        draw();
+        const uint32_t chord = FMP_KEY_CTRL | FMP_KEY_SHIFT | 'K';
+        Require(panel.CaptureKey(chord) && panel.OpenShortcut() == chord &&
+                FmpKeys::Parse(L"shift+ctrl+k") == chord && FmpKeys::Format(chord) == L"Ctrl + Shift + K",
+                "key capture, refresh and chord serialization failed");
+        Require(FmpKeys::Parse(L"Alt + `") == FmpKeys::DefaultPanel && FmpKeys::Parse(L"F7") == 0x76 &&
+                !FmpKeys::Parse(L"Ctrl+Ctrl+K") && !FmpKeys::Parse(L"Alt+"), "invalid or legacy chord parsing");
+        draw();
+        const int language = RowIndex(panel, "language");
+        click(Panel::Target::Row, language);
+        draw();
+        Require(HitOf(panel, Panel::Target::Row, language, box), "missing choice field");
+        const Rect field = panel.rows_[language].ControlBox(box);
+        Require(HitOf(panel, Panel::Target::Option, panel.optionFirst_, box), "language options were not shown");
+        struct MenuPaint { int layer{}, background{}, options{}; float opacity{}; } paint;
+        Canvas layers = canvas;
+        layers.context = &paint;
+        layers.nextLayer = [](void* state) { ++static_cast<MenuPaint*>(state)->layer; };
+        layers.rect = [](void* state, Rect, uint32_t ink, float opacity) {
+            auto& record = *static_cast<MenuPaint*>(state);
+            if (ink == Fmp::Side && record.layer > 0) {
+                record.background = record.layer;
+                record.opacity = opacity;
+            }
+        };
+        layers.text = [](void* state, Point, std::wstring_view, float, uint32_t) {
+            auto& record = *static_cast<MenuPaint*>(state);
+            if (record.layer > record.background) record.options = record.layer;
+        };
+        panel.Draw(layers, size.x, size.y, {-1, -1});
+        Require(paint.background > 0 && paint.options > paint.background && paint.opacity == 1,
+                "dropdown background must cover page text even with full panel transparency");
+        for (const auto& hit : panel.hits_) {
+            if (hit.target != Panel::Target::Option) continue;
+            Require(hit.rect.y >= panel.bodyArea_.y && hit.rect.y + hit.rect.h <= panel.bodyArea_.y + panel.bodyArea_.h &&
+                    (hit.rect.y >= field.y + field.h || hit.rect.y + hit.rect.h <= field.y),
+                    "a popup option obscures its field or escapes the content viewport");
+        }
+        panel.Key(PanelKey::Back);
         panel.Key(PanelKey::Back);
         draw();
         Require(!panel.IsSettings(panel.current_) && panel.rowFirst_ == first, "Back lost page or scroll position");
-        panel.SetStandardPages({{"ConfigTest", L"Standard configuration"}});
+        panel.SetStandardPages({{"ConfigTest", L"Standard configuration"}, {"TinyConfig", L"Two settings"}});
         Require(panel.Select("FactoryModPanel.SML", "ConfigTest") == FMP_OK, "missing SML configuration page");
         draw();
         const Rect editor = panel.EditorBounds();
@@ -804,6 +903,37 @@ void CheckControls() {
         panel.Draw(measured, size.x, size.y, {-1, -1});
         Require(sample.fills == 1 && std::abs(sample.alpha - 0.8f) < 0.001f,
                 "the native configuration editor needs the same background opacity as the panel");
+        Require(panel.Select("FactoryModPanel.SML", "TinyConfig") == FMP_OK, "short SML page unavailable");
+        draw();
+        Require(panel.EditorBounds().y == editor.y && panel.EditorBounds().h == editor.h,
+                "switching native editors moved their viewport");
+
+        page.page_id = "status";
+        page.build = [](void*, const FmpWriter* writer) {
+            FmpClient::Form form(writer);
+            form.Pair(C::Text(L"Elapsed", L"0.03 min"), C::Text(L"Average speed", L"+128.69×"));
+            const std::wstring detail(240, L'界');
+            form.Text(L"Details", detail.c_str());
+        };
+        Require(panel.Register(&page) == FMP_OK && panel.Select("Probe", "status") == FMP_OK, "status page unavailable");
+        draw();
+        Require(panel.rows_[0].inlineValue && panel.rows_[1].inlineValue && panel.LineHeight(0) <= 34,
+                "paired readouts should fit in one text line without a control rail");
+        const auto& readout = panel.rows_[0];
+        Require(std::abs(readout.valueX - readout.labelX - Fmp::TextWidth(canvas, readout.label, Fmp::LabelSize) - 12) < 0.01f,
+                "a short readout should follow its label at a reading distance");
+        const auto& lines = panel.rows_[2].detailLines;
+        size_t visible = 0;
+        for (const auto& line : lines) visible += line.size();
+        Require(lines.size() > 1 && visible == 240 && panel.LastFirstRow() == 0,
+                "a short status page should show its entire translated detail without scrolling");
+        page.page_id = "empty";
+        page.build = [](void*, const FmpWriter*) {};
+        Require(panel.Register(&page) == FMP_OK && panel.Select("Probe", "empty") == FMP_OK, "empty page unavailable");
+        draw();
+        Require(panel.rows_.empty() && panel.LastFirstRow() == 0, "empty page unexpectedly scrolls");
+        drawAt({800, 600});
+        draw();
     }
 }
 
@@ -813,7 +943,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--check") {
         try { CheckControls(); }
         catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
-        std::puts("PASS: v1/v2 row sizes, atomic pairs, pointer and keyboard controls, scrolling, settings and transparency");
+        std::puts("PASS: stable frame, opaque layered dropdowns, shortcut recording and legacy settings, embedded viewport, keyboard, pointer, scrolling, translated text and transparency");
         return 0;
     }
     GdiplusStartupInput startup;

@@ -32,7 +32,7 @@ $zipPath = Join-Path $work "FactoryModPanel-$versionName-source.zip"
 
 function Get-BuildInputs {
     $rootFiles = '.gitignore','build.ps1','CHANGELOG.md','FactoryModPanel.uplugin','LICENSE','README.md','README.zh-CN.md',
-        'example/FactoryModPanelExample.uplugin','tools/Verify-Release.ps1','tools/preview/build.cmd','tools/preview/preview.cpp','tools/preview/PreviewPlatform.h'
+        'example/FactoryModPanelExample.uplugin','docs/UI设计参考.md','tools/Verify-Release.ps1','tools/preview/build.cmd','tools/preview/preview.cpp','tools/preview/PreviewPlatform.h'
     foreach ($file in $rootFiles) { Get-Item -LiteralPath (Join-Path $PSScriptRoot $file) }
     foreach ($dir in 'Config','Source','Localization','include','example/Config','example/Source','docs/screenshots') {
         Get-ChildItem -Recurse -File -LiteralPath (Join-Path $PSScriptRoot $dir)

@@ -20,6 +20,7 @@
 
 ## 操作
 
+- 在**面板设置 → 面板快捷键**点击当前绑定，或聚焦后按 **Enter**，再按所需单键或组合键，例如 **Ctrl + Shift + K**。**Esc** 取消录入。当前绑定会显示在面板右下角，重启后仍然有效。
 - 点击分段选项即可切换，点击 **− / +** 可按步长增减数值。滑块会在拖动时预览数值，松开后提交。
 - 在使用面板控件的页面，**Tab / Shift+Tab** 切换焦点，**Enter** 激活控件或提交输入，**← / →** 调整滑块、步进器或分段选项。**Esc** 可取消输入、收起下拉列表、从设置返回，或关闭面板。
 - **面板背景透明度**从 **0%**（不透明）到 **100%**（全透明），文字和控件保持清晰。**压暗游戏背景**单独控制面板后方的游戏画面。两项设置都保存在本机。
@@ -29,6 +30,8 @@
 打开**模组配置 → Smart!** 即可调整传送带设置。面板直接加载 SML 为模组默认配置生成的编辑器，兼容其中的标准配置项，保留原有控件、分组、重置按钮和存档内编辑限制。修改使用与游戏**模组设置 → Smart!** 相同的运行时配置和保存机制。提供标准配置的模组会自动显示。 [SML 配置系统](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
 
 标准配置编辑器跟随游戏语言，翻译由对应模组提供。面板本身的语言可以单独选择。
+
+0.2.0 中，原生配置、模组页面和面板设置共用 840 × 640 布局单位的居中窗口，并随视口缩放。Factory Tick Warp 0.5.4 使用面板的按键录入控件修改快进快捷键。 [界面设计参考](docs/UI设计参考.md)
 
 ## 界面语言
 
@@ -43,7 +46,7 @@
 在客户端模块的 `.Build.cs` 中将 `"FactoryModPanel"` 加入 `PrivateDependencyModuleNames`，并在 `.uplugin` 中声明插件依赖。
 
 ```json
-{ "Name": "FactoryModPanel", "SemVersion": "^0.1.9", "Enabled": true }
+{ "Name": "FactoryModPanel", "SemVersion": ">=0.2.0", "Enabled": true }
 ```
 
 包含 `FactoryModPanelClient.h`，在面板初始化后的游戏线程调用 `FmpClient::Find()`。UBT 会为当前构建目标链接公开的 C 接口。注册 `FmpPage` 时使用稳定的模组 ID 和页面 ID。构建回调通过 `FmpWriter` 添加控件，事件回调接收用户操作。示例模组会注册两个页面，卸载时逐一注销。 [示例模块](example/Source/FactoryModPanelExample/Private/Module.cpp) · [API 头文件](Source/FactoryModPanel/Public/FactoryModPanel.h)
@@ -55,6 +58,9 @@
 | `refresh_page` | 模组状态在面板外变化时重建页面。 |
 | `FmpWriter.language`、`language()` | 获取当前有效语言代码。 |
 | `set_blocked`（v2） | 模组的全屏界面接管操作时收起和锁定面板，用相同的模组 ID 解除锁定。 |
+| `Form::Keybind`、`can_use_shortcut`（v4） | 录入单键或组合键。使用轮询的模组可在按下主键时查询游戏是否接受此快捷键。 |
+
+`form.Keybind("shortcut", L"快捷键", chord)` 通过 `FMP_KEYBIND` 事件的 `value` 返回新绑定。低八位为 Windows 键码，可与 `FMP_KEY_CTRL`、`FMP_KEY_ALT`、`FMP_KEY_SHIFT`、`FMP_KEY_WIN` 组合。调用方保存该值，也可用 `FmpKeys::Format/Parse` 写入可读配置。旧面板拒绝该行时可以回退到预设列表。
 
 面板会复制注册数据和控件文本。模组应确保回调和 `user_data` 在注销前有效。`writer` 和 `event` 指针只在各自的回调期间有效。常用控件包括分区标题、文本、开关、按钮、可步进滑块与下拉菜单。API v2 增加文本输入和进度条。滑块在松开时提交，文本输入通过 `FmpEvent.text` 传递提交值。
 
@@ -83,7 +89,7 @@ pwsh -File .\build.ps1 -Project 'D:\Modding\Starter\FactoryGame.uproject' -WithE
 
 脚本先编译 `FactoryEditor`，再调用 Alpakit 的 `PackagePlugin -merge` 生成 Windows 发布包。使用便携引擎时可以传入 `-EngineRoot` 指定目录。面板通过游戏的交互窗口栈打开，用 Slate 绘制和接收输入，通过 SML 创建标准配置编辑器。 [发布目标与打包说明](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/ReleaseMod.html)
 
-SMR 发布包位于 `dist/0.1.9/FactoryModPanel.zip`。构建脚本会核对包内简介、Steam 和 Epic 各自的模块清单与 DLL，以及翻译文件。`build-receipt.json` 记录本次源码快照、发布 ZIP 与 DLL 的 SHA-256。独立检出源码后，可运行 `tools/Verify-Release.ps1 -Archive <发布包> -PluginRoot <插件目录>` 复核。
+SMR 发布包位于 `dist/0.2.0/FactoryModPanel.zip`。构建脚本会核对包内简介、Steam 和 Epic 各自的模块清单与 DLL，以及翻译文件。`build-receipt.json` 记录本次源码快照、发布 ZIP 与 DLL 的 SHA-256。独立检出源码后，可运行 `tools/Verify-Release.ps1 -Archive <发布包> -PluginRoot <插件目录>` 复核。
 
 运行 `tools\preview\build.cmd` 和 `tools\preview\preview.exe --check` 可离线验证控件。需要渲染界面时，运行 `tools\preview\preview.exe <输出目录> [场景筛选词]`。调试游戏内面板时，可在游戏日志中查找 `LogFactoryModPanel`，也可通过 `-FactoryModPanelConfig="<路径>"` 指定独立设置文件。
 

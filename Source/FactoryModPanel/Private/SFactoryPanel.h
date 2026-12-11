@@ -9,6 +9,7 @@ class SBox;
 class SFactoryPanel final : public SCompoundWidget {
 public:
     SLATE_BEGIN_ARGS(SFactoryPanel) {}
+        SLATE_ARGUMENT(FSlateFontInfo, Font)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args);
@@ -25,6 +26,7 @@ public:
     FReply OnKeyChar(const FGeometry&, const FCharacterEvent&) override;
 
 private:
+    FSlateFontInfo PanelFont;
     TSharedPtr<SBox> EditorBox;
     float WheelRemainder = 0;
 };

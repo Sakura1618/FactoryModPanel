@@ -14,23 +14,23 @@
 namespace Fmp {
 namespace {
 
-constexpr float Width = 920, Height = 680, Sidebar = 218, NavHeight = 34;
-constexpr float BodyInset = 24, RailWidth = 250, RailInset = 16, FieldHeight = 34;
-constexpr float ChoiceWidth = 184, InputWidth = 208, ButtonWidth = 144;
-constexpr float ButtonGap = 8, GroupButtonWidth = 120;
+constexpr float PanelWidth = 840, PanelHeight = 640, Sidebar = 182, NavHeight = 30;
+constexpr float HeaderHeight = 42, FooterHeight = 32, BodyInset = 10;
+constexpr float RowInset = 10, RowGap = 2, FieldHeight = 28;
+constexpr float ButtonGap = 4, ControlGap = 12, CheckSize = 22, CheckGap = 8;
+constexpr float LabelSize = 17, DetailSize = 15, LabelLine = 21, DetailLine = 19;
 constexpr int MaxOptionsVisible = 7;
+constexpr float OptionHeight = 28;
 // Warm neutrals with a single accent, following the SFUIKit orange-grey palette.
 constexpr uint32_t Shadow = 0x0b0a09, Edge = 0x5b5146;
-constexpr uint32_t Header = 0x2c2925, Side = 0x1d1b18, Body = PanelBodyColor, Footer = 0x1f1d1a;
+constexpr uint32_t Header = 0x302e2b, Side = 0x201f1d, Body = PanelBodyColor, Footer = 0x242321;
 constexpr uint32_t Line = 0x413b34, LineSoft = 0x332f2a;
-constexpr uint32_t Card = 0x2f2b27, CardHover = 0x3a342d, CardFocus = 0x423b32, CardOff = 0x292623;
-constexpr uint32_t Quiet = 0x211f1c, QuietBar = 0x4d463d, Field = 0x1b1917;
-constexpr uint32_t Hover = 0x38322b, Selected = 0x4b3625;
+constexpr uint32_t CardFocus = 0x423b32, CardOff = 0x292724;
+constexpr uint32_t Quiet = 0x292725, Field = 0x211f1d, FieldEdge = 0x8f8b84;
+constexpr uint32_t Hover = 0x46413b, Selected = 0x514031, OnOrange = 0x201a14;
 constexpr uint32_t Orange = 0xe59445, OrangeHi = 0xf7b06a, OrangeLo = 0x91633c;
 constexpr uint32_t Ink = 0xf2ede3, Muted = 0xbdb5a7, Faint = 0x8f867a, Disabled = 0x6d655b, Knob = 0xfff7ea;
-constexpr const wchar_t* Shortcuts[] = {L"Alt + `", L"F6", L"F7", L"F9", L"F10"};
 
-enum Corners : unsigned { TopLeft = 1, TopRight = 2, BottomRight = 4, BottomLeft = 8, All = 15 };
 enum class Align { Left, Center, Right };
 
 void Wipe(std::wstring& value) {
@@ -60,6 +60,8 @@ constexpr DefaultText Defaults[] = {
     {"input.cancel", L"Cancel"},
     {"input.apply", L"Apply"},
     {"input.hint", L"Click to enter"},
+    {"keybind.capture", L"Press a key…"},
+    {"keybind.cancel", L"Esc to cancel binding"},
     {"page.noPages", L"No pages available"},
     {"page.failed", L"This mod could not load its page."},
     {"page.empty", L"This page has no controls."},
@@ -198,6 +200,8 @@ void Fill(const Canvas& c, Rect r, uint32_t color, float opacity = 1) {
 }
 
 void Outline(const Canvas& c, Rect r, uint32_t color, float thickness = 1) {
+    // Keep opposite edges distinct when Slate rounds their coordinates at fractional DPI.
+    thickness = std::max(thickness, 1.0f / c.pixelsPerUnit);
     Fill(c, {r.x, r.y, r.w, thickness}, color);
     Fill(c, {r.x, r.y + r.h - thickness, r.w, thickness}, color);
     Fill(c, {r.x, r.y, thickness, r.h}, color);
@@ -228,62 +232,62 @@ void Round(const Canvas& c, Rect r, float radius, uint32_t color, float opacity 
     if (r.h - 2 * steps > 0) Fill(c, {r.x, r.y + steps, r.w, r.h - 2 * steps}, color, opacity);
 }
 
-// Chamfered fill. The listed corners are cut at 45 degrees.
-void Cut(const Canvas& c, Rect r, float size, uint32_t color, float opacity = 1, unsigned corners = All) {
-    if (r.w <= 0 || r.h <= 0) return;
-    const int steps = static_cast<int>(std::max(0.0f, std::min({size, r.w * 0.5f, r.h * 0.5f})));
-    if (steps <= 0) {
-        Fill(c, r, color, opacity);
-        return;
-    }
-    for (int i = 0; i < steps; ++i) {
-        const float inset = static_cast<float>(steps - i);
-        const float left = (corners & TopLeft) ? inset : 0.0f;
-        const float right = (corners & TopRight) ? inset : 0.0f;
-        Fill(c, {r.x + left, r.y + i, r.w - left - right, 1}, color, opacity);
-        const float bottom = r.y + r.h - 1 - i;
-        if (bottom < r.y + steps) continue;
-        const float lowLeft = (corners & BottomLeft) ? inset : 0.0f;
-        const float lowRight = (corners & BottomRight) ? inset : 0.0f;
-        Fill(c, {r.x + lowLeft, bottom, r.w - lowLeft - lowRight, 1}, color, opacity);
-    }
-    if (r.h - 2 * steps > 0) Fill(c, {r.x, r.y + steps, r.w, r.h - 2 * steps}, color, opacity);
-}
-
-// A chamfered shape with a border of the given thickness.
-void Box(const Canvas& c, Rect r, float cut, uint32_t fill, uint32_t border, float borderWidth = 1,
-         unsigned corners = All) {
-    Cut(c, r, cut, border, 1, corners);
-    Cut(c, Inset(r, borderWidth), std::max(0.0f, cut - borderWidth), fill, 1, corners);
+void Box(const Canvas& c, Rect r, uint32_t fill, uint32_t border, float thickness = 1) {
+    Fill(c, r, fill);
+    Outline(c, r, border, thickness);
 }
 
 float TextWidth(const Canvas& c, std::wstring_view value, float size) {
     return c.measure(c.context, value, size).x;
 }
 
-std::wstring Fit(const Canvas& c, std::wstring_view value, float size, float available) {
-    if (value.empty() || available <= 0) return {};
-    if (TextWidth(c, value, size) <= available) return std::wstring(value);
-
+size_t FittingPrefix(const Canvas& c, std::wstring_view value, float size, float available) {
     size_t low = 0, high = value.size();
     while (low < high) {
         const size_t next = (low + high + 1) / 2;
-        const std::wstring trial = std::wstring(value.substr(0, next)) + L"…";
-        if (TextWidth(c, trial, size) <= available) low = next;
+        if (TextWidth(c, value.substr(0, next), size) <= available) low = next;
         else high = next - 1;
     }
     if (low && value[low - 1] >= 0xd800 && value[low - 1] <= 0xdbff) --low;
-    return std::wstring(value.substr(0, low)) + L"…";
+    return low;
+}
+
+std::wstring Fit(const Canvas& c, std::wstring_view value, float size, float available) {
+    if (value.empty() || available <= 0) return {};
+    if (TextWidth(c, value, size) <= available) return std::wstring(value);
+    const float remainder = available - TextWidth(c, L"…", size);
+    if (remainder < 0) return {};
+    return std::wstring(value.substr(0, FittingPrefix(c, value, size, remainder))) + L"…";
+}
+
+std::vector<std::wstring> Wrap(const Canvas& c, std::wstring_view value, float size, float width) {
+    std::vector<std::wstring> lines;
+    while (!value.empty()) {
+        if (TextWidth(c, value, size) <= width) {
+            lines.emplace_back(value);
+            break;
+        }
+        size_t n = FittingPrefix(c, value, size, width);
+        if (!n) n = value.front() >= 0xd800 && value.front() <= 0xdbff && value.size() > 1 ? 2 : 1;
+        if (n < value.size() && value[n] != L' ') {
+            const auto space = value.substr(0, n).find_last_of(L' ');
+            if (space != std::wstring_view::npos && space > 0) n = space;
+        }
+        lines.emplace_back(value.substr(0, n));
+        value.remove_prefix(n);
+        while (!value.empty() && value.front() == L' ') value.remove_prefix(1);
+    }
+    return lines;
 }
 
 void Label(const Canvas& c, Rect box, std::wstring_view value, float size, uint32_t color,
            Align align = Align::Left) {
     const std::wstring text = Fit(c, value, size, box.w);
     if (text.empty()) return;
-    const float width = TextWidth(c, text, size);
-    const float inset = align == Align::Center ? (box.w - width) * 0.5f
-                       : align == Align::Right ? box.w - width : 0.0f;
-    c.text(c.context, {box.x + inset, box.y + (box.h - size) * 0.5f}, text, size, color);
+    const Point extent = c.measure(c.context, text, size);
+    const float inset = align == Align::Center ? (box.w - extent.x) * 0.5f
+                       : align == Align::Right ? box.w - extent.x : 0.0f;
+    c.text(c.context, {box.x + inset, box.y + (box.h - extent.y) * 0.5f}, text, size, color);
 }
 
 void Chevron(const Canvas& c, Point p, bool down, uint32_t color, float thickness = 1.6f) {
@@ -314,7 +318,7 @@ void Check(const Canvas& c, Point p, float size, uint32_t color, float thickness
 
 // A quiet placeholder glyph for pages without content.
 void EmptyGlyph(const Canvas& c, Point at, uint32_t accent) {
-    Box(c, {at.x - 22, at.y, 44, 44}, 6, Quiet, Line);
+    Box(c, {at.x - 22, at.y, 44, 44}, Quiet, Line);
     Fill(c, {at.x - 11, at.y + 15, 22, 2}, accent);
     Fill(c, {at.x - 11, at.y + 21, 16, 2}, Faint);
     Fill(c, {at.x - 11, at.y + 27, 19, 2}, Faint);
@@ -328,27 +332,23 @@ void Scrollbar(const Canvas& c, Rect area, int first, int last, int total) {
     Round(c, {area.x, area.y + (area.h - height) * first / remaining, area.w, height}, area.w * 0.5f, Faint);
 }
 
-Rect Rail(Rect row, bool paired, uint32_t type) {
-    if (paired) return {row.x + 12, row.y + row.h - FieldHeight - 8, row.w - 24, FieldHeight};
-    const float width = type == FMP_SEGMENTED ? 320.0f : RailWidth;
-    return {row.x + row.w - RailInset - width, row.y, width, row.h};
+float Widest(const Canvas& canvas, const std::vector<std::wstring>& labels, float size) {
+    float widest = 0;
+    for (const auto& label : labels) widest = std::max(widest, TextWidth(canvas, label, size));
+    return widest;
 }
 
 Rect Track(Rect rail) {
     return {rail.x, rail.y + rail.h * 0.5f - 3, rail.w - 86 - 16, 6};
 }
 
-Rect RightField(Rect rail, float width) {
-    return {rail.x + rail.w - width, rail.y + (rail.h - FieldHeight) / 2, width, FieldHeight};
-}
-
 void DrawButton(const Canvas& c, Rect button, std::wstring_view text, bool enabled, bool hover,
                 bool highContrast = false) {
-    const bool outline = highContrast && hover;
-    Box(c, button, 5, enabled ? (hover ? 0x6b4a2c : 0x57402b) : 0x2c2825,
-        outline ? Ink : enabled ? (hover ? OrangeHi : OrangeLo) : Line, outline ? 2.0f : 1.0f);
-    if (enabled && !outline) Fill(c, {button.x + 7, button.y + 1, button.w - 14, 1}, 0x80603f);
-    Label(c, Inset(button, 6), text, 15, enabled ? Ink : Muted, Align::Center);
+    const bool over = enabled && hover;
+    Fill(c, button, over ? Orange : enabled ? Hover : CardOff);
+    Outline(c, button, over && highContrast ? Ink : enabled ? FieldEdge : Line, over && highContrast ? 2.0f : 1.0f);
+    if (enabled && !over) Fill(c, {button.x + 1, button.y + button.h - 2, button.w - 2, 1}, Line);
+    Label(c, Inset(button, 4), text, 15, over ? OnOrange : enabled ? Ink : Faint, Align::Center);
 }
 
 std::wstring Number(double value) {
@@ -385,6 +385,10 @@ struct Transform {
         const Point p = t.screen.measure(t.screen.context, text, size * t.scale);
         return {p.x / t.scale, p.y / t.scale};
     }
+    static void NextLayer(void* context) {
+        const auto& canvas = static_cast<Transform*>(context)->screen;
+        if (canvas.nextLayer) canvas.nextLayer(canvas.context);
+    }
 };
 }
 
@@ -392,14 +396,79 @@ bool Rect::Contains(Point p) const {
     return p.x >= x && p.x < x + w && p.y >= y && p.y < y + h;
 }
 
-float Panel::Row::Height() const {
-    if (type == FMP_SECTION) return 40;
-    if (paired) return description.empty() ? 86.0f : 108.0f;
-    return description.empty() ? 52.0f : 68.0f;
+void Panel::Row::Measure(const Canvas& c, float width) {
+    const float inner = width - 2 * RowInset;
+    const bool check = type == FMP_TOGGLE;
+    const bool readout = type == FMP_TEXT;
+    const bool section = type == FMP_SECTION;
+    const float caption = TextWidth(c, label, LabelSize);
+    labelX = RowInset + (check ? CheckSize + CheckGap : 0);
+    labelWidth = width - labelX - RowInset;
+    fieldX = RowInset;
+    fieldWidth = 0;
+    stacked = false;
+    inlineValue = readout && !description.empty() && TextWidth(c, description, DetailSize) <= inner * 0.48f &&
+                  caption + ControlGap + TextWidth(c, description, DetailSize) <= inner;
+    valueX = labelX + caption + ControlGap;
+
+    switch (type) {
+    case FMP_TOGGLE: fieldWidth = CheckSize; break;
+    case FMP_SLIDER: fieldWidth = 238; break;
+    case FMP_PROGRESS: fieldWidth = 184; break;
+    case FMP_INPUT: fieldWidth = 176; break;
+    case FMP_KEYBIND:
+        fieldWidth = std::max({144.0f, TextWidth(c, text, 15) + 24, TextWidth(c, button, 15) + 24});
+        break;
+    case FMP_CHOICE: fieldWidth = std::clamp(Widest(c, choices, 15) + 38, 128.0f, 260.0f); break;
+    case FMP_STEPPER:
+        fieldWidth = std::max(126.0f, TextWidth(c, Number(maximum) + unit, 15) + 2 * FieldHeight + 16);
+        break;
+    case FMP_SEGMENTED:
+        fieldWidth = static_cast<float>(choices.size()) * std::max(58.0f, Widest(c, choices, 15) + 20);
+        break;
+    case FMP_BUTTON: fieldWidth = std::max(86.0f, TextWidth(c, button, 15) + 26); break;
+    case FMP_BUTTON_ROW: {
+        float widest = 76;
+        for (const auto& action : buttons) widest = std::max(widest, TextWidth(c, action.text, 15) + 24);
+        fieldWidth = static_cast<float>(buttons.size()) * (widest + ButtonGap) - ButtonGap;
+        break;
+    }
+    default: break;
+    }
+    if (fieldWidth > 0 && !check) {
+        // Keep the control beside its own caption. A narrow pair can wrap into its own second line.
+        fieldWidth = std::min(fieldWidth, inner);
+        stacked = caption + ControlGap + fieldWidth > inner &&
+                  (paired || inner - fieldWidth - ControlGap < 120);
+        if (!stacked) {
+            labelWidth = std::min(caption + 1, inner - fieldWidth - ControlGap);
+            fieldX = labelX + labelWidth + ControlGap;
+        }
+    }
+    labelLines = Wrap(c, label, LabelSize, labelWidth);
+    detailLines = inlineValue || section ? std::vector<std::wstring>{}
+        : Wrap(c, description, DetailSize, width - labelX - RowInset);
+    const float textEnd = labelX + std::max(Widest(c, labelLines, LabelSize), Widest(c, detailLines, DetailSize));
+    hitWidth = std::min(width, std::max(textEnd, fieldX + fieldWidth) + RowInset);
+    const float labelHeight = std::max(1.0f, static_cast<float>(labelLines.size())) * LabelLine;
+    primaryHeight = labelHeight;
+    if (check) primaryHeight = std::max(labelHeight, CheckSize);
+    else if (fieldWidth > 0) primaryHeight = stacked ? labelHeight + 3 + FieldHeight : std::max(labelHeight, FieldHeight);
+    const float padding = section ? 7.0f : 8.0f;
+    height = primaryHeight + static_cast<float>(detailLines.size()) * DetailLine + padding + RowGap;
+}
+
+Rect Panel::Row::ControlBox(Rect box) const {
+    const float content = primaryHeight + static_cast<float>(detailLines.size()) * DetailLine;
+    const float top = box.y + (box.h - content) / 2;
+    if (type == FMP_TOGGLE) return {box.x + fieldX, top, CheckSize, CheckSize};
+    const float fieldY = stacked ? primaryHeight - FieldHeight : (primaryHeight - FieldHeight) / 2;
+    return {box.x + fieldX, top + fieldY, fieldWidth, FieldHeight};
 }
 
 bool Panel::Row::Actionable() const {
-    return !disabled && ((type >= FMP_TOGGLE && type <= FMP_INPUT) || type == FMP_STEPPER || type == FMP_SEGMENTED);
+    return !disabled && ((type >= FMP_TOGGLE && type <= FMP_INPUT) || type == FMP_STEPPER ||
+                         type == FMP_SEGMENTED || type == FMP_KEYBIND);
 }
 
 void Panel::Configure(std::wstring path, std::wstring gameLanguage, std::wstring localization,
@@ -407,20 +476,18 @@ void Panel::Configure(std::wstring path, std::wstring gameLanguage, std::wstring
     config_ = std::move(path);
     playSound_ = playSound;
     languageOverride_ = "en";
+    shortcut_ = FmpKeys::DefaultPanel;
     LoadLocales(localization);
     if (!config_.empty()) {
         const auto settings = Platform::ReadSettings(config_);
         dim_ = settings.dim != 0;
         highContrast_ = settings.contrast != 0;
         transparency_ = std::clamp(settings.transparency, 0, 100);
-        const auto shortcut = std::find_if(std::begin(Shortcuts), std::end(Shortcuts), [&](const wchar_t* label) {
-            return settings.shortcut == label;
-        });
-        if (shortcut != std::end(Shortcuts)) {
-            shortcut_ = static_cast<Shortcut>(shortcut - std::begin(Shortcuts));
+        if (const uint32_t chord = FmpKeys::Parse(settings.shortcut)) {
+            shortcut_ = chord;
         } else if (settings.shortcut.empty()) {
             // The old default F9 migrates; choices that differed from it still work.
-            constexpr Shortcut legacy[] = {Shortcut::F6, Shortcut::F7, Shortcut::AltGrave, Shortcut::F10};
+            constexpr uint32_t legacy[] = {0x75, 0x76, FmpKeys::DefaultPanel, 0x79};
             const int index = settings.legacyShortcut;
             if (index >= 0 && index < static_cast<int>(std::size(legacy))) shortcut_ = legacy[index];
         }
@@ -428,6 +495,7 @@ void Panel::Configure(std::wstring path, std::wstring gameLanguage, std::wstring
         if (Lower(code) == "system") languageOverride_.clear();
         else if (const Locale* locale = FindLocale(code)) languageOverride_ = locale->code;
     }
+    shortcutLabel_ = FmpKeys::Format(shortcut_);
     SetLanguage(std::move(gameLanguage));
     FmpPage page{};
     page.size = sizeof(page);
@@ -586,6 +654,11 @@ void Panel::BuildSettings(void* data, const FmpWriter* writer) {
     row.description = panel.Text("settings.dim.description");
     row.value = panel.Dimmed();
     writer->add(writer->context, &row);
+    row.id = "contrast";
+    row.label = panel.Text("settings.contrast.label");
+    row.description = panel.Text("settings.contrast.description");
+    row.value = panel.HighContrast();
+    writer->add(writer->context, &row);
     FmpRow transparency{};
     transparency.size = sizeof(transparency);
     transparency.type = FMP_SLIDER;
@@ -596,12 +669,6 @@ void Panel::BuildSettings(void* data, const FmpWriter* writer) {
     transparency.step = 1;
     transparency.value = panel.transparency_;
     transparency.unit = L"%";
-    writer->add(writer->context, &transparency);
-    row.id = "contrast";
-    row.label = panel.Text("settings.contrast.label");
-    row.description = panel.Text("settings.contrast.description");
-    row.value = panel.HighContrast();
-    writer->add(writer->context, &row);
     row.type = FMP_CHOICE;
     row.id = "language";
     row.label = panel.Text("settings.language.label");
@@ -616,19 +683,17 @@ void Panel::BuildSettings(void* data, const FmpWriter* writer) {
     row.choices = languages.data();
     row.choice_count = static_cast<uint32_t>(languages.size());
     row.value = selected;
-    writer->add(writer->context, &row);
+    writer->add_pair(writer->context, &transparency, &row);
     row.type = FMP_SECTION;
     row.id = nullptr;
     row.label = panel.Text("settings.section.input");
     row.description = nullptr;
     writer->add(writer->context, &row);
-    row.type = FMP_CHOICE;
+    row.type = FMP_KEYBIND;
     row.id = "hotkey";
     row.label = panel.Text("settings.hotkey.label");
     row.description = panel.Text("settings.hotkey.description");
-    row.value = static_cast<int>(panel.shortcut_);
-    row.choices = Shortcuts;
-    row.choice_count = static_cast<uint32_t>(std::size(Shortcuts));
+    row.value = panel.shortcut_;
     writer->add(writer->context, &row);
 }
 
@@ -646,7 +711,10 @@ void Panel::ChangeSetting(void* data, const FmpEvent* event) {
         }
         panel.SetLanguage({});
     }
-    if (id == "hotkey") panel.shortcut_ = static_cast<Shortcut>(event->value);
+    if (id == "hotkey") {
+        panel.shortcut_ = static_cast<uint32_t>(event->value);
+        panel.shortcutLabel_ = FmpKeys::Format(panel.shortcut_);
+    }
     panel.SaveSettings();
 }
 
@@ -656,7 +724,7 @@ void Panel::SaveSettings() const {
     settings.dim = dim_;
     settings.contrast = highContrast_;
     settings.transparency = transparency_;
-    settings.shortcut = Shortcuts[static_cast<int>(shortcut_)];
+    settings.shortcut = shortcutLabel_;
     settings.language = languageOverride_.empty() ? L"system" : Widen(languageOverride_);
     Platform::WriteSettings(config_, settings);
 }
@@ -738,6 +806,7 @@ FmpResult Panel::Block(const char* mod, bool blocked) {
 
 void Panel::SelectIndex(int index) {
     FinishInput(false);
+    capture_ = -1;
     if (IsSettings(index) && !IsSettings(current_)) {
         returnPage_ = current_;
         returnRow_ = rowFirst_;
@@ -816,7 +885,7 @@ void Panel::OnOpen() {
 
 void Panel::OnClose() {
     FinishInput(false);
-    picker_ = drag_ = -1;
+    capture_ = picker_ = drag_ = -1;
     hits_.clear();
     hovered_.reset();
     lastPointer_.reset();
@@ -883,7 +952,7 @@ FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     if (!context) return FMP_INVALID_ARGUMENT;
     auto& panel = *static_cast<Panel*>(context);
     if (!panel.building_) return FMP_BUSY;
-    if (!row || row->size < offsetof(FmpRow, text) || row->type > FMP_SEGMENTED ||
+    if (!row || row->size < offsetof(FmpRow, text) || row->type > FMP_KEYBIND ||
         (row->type >= FMP_INPUT && row->size < offsetof(FmpRow, buttons)) || !row->label || !*row->label ||
         panel.rows_.size() >= 512) return FMP_INVALID_ARGUMENT;
 
@@ -893,13 +962,21 @@ FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     next.description = CopyText(row->description, 320);
     next.disabled = row->disabled != 0;
     const bool hasEvent = panel.pages_[panel.current_].event != nullptr;
-    if (next.type == FMP_STEPPER || next.type == FMP_SEGMENTED ||
+    if (next.type == FMP_STEPPER || next.type == FMP_SEGMENTED || next.type == FMP_KEYBIND ||
         (row->type >= FMP_TOGGLE && row->type <= FMP_INPUT)) {
         if (!ValidId(row->id) || panel.HasControlId(row->id)) return FMP_INVALID_ARGUMENT;
         next.id = row->id;
         next.disabled |= !hasEvent;
     }
     switch (row->type) {
+    case FMP_KEYBIND:
+        if (!std::isfinite(row->value) || row->value < 0 || row->value > 0xfff ||
+            std::floor(row->value) != row->value) return FMP_INVALID_ARGUMENT;
+        next.value = row->value;
+        next.text = FmpKeys::Format(static_cast<uint32_t>(row->value));
+        if (next.text.empty()) return FMP_INVALID_ARGUMENT;
+        next.button = panel.Text("keybind.capture");
+        break;
     case FMP_BUTTON:
         next.button = CopyText(row->button_text, 80);
         break;
@@ -977,13 +1054,14 @@ FmpResult Panel::AddPair(void* context, const FmpRow* left, const FmpRow* right)
         panel.rows_.pop_back();
         return result;
     }
-    panel.rows_[first].paired = panel.rows_[first].pairStart = true;
+    panel.rows_[first].declaredPair = panel.rows_[first].paired = panel.rows_[first].pairStart = true;
     panel.rows_[first + 1].paired = true;
     return FMP_OK;
 }
 
 void Panel::RebuildRows() {
     dirty_ = false;
+    measuredWidth_ = 0;
     failed_ = false;
     hits_.clear();
     std::string focusId;
@@ -1006,8 +1084,6 @@ void Panel::RebuildRows() {
     }
     building_ = false;
 
-    rowFirst_ = std::clamp(rowFirst_, 0, LastFirstRow());
-    if (rowFirst_ > 0 && rows_[rowFirst_ - 1].pairStart) --rowFirst_;
     if (!focusId.empty()) {
         for (const auto item : FocusOrder()) {
             if ((item.target == Target::Row && rows_[item.index].id == focusId) ||
@@ -1021,58 +1097,83 @@ void Panel::RebuildRows() {
 
 void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
     hits_.clear();
-    if (width < 320 || height < 240) { frame_ = {}; return; }
-    scale_ = std::min({width / 1440.0f, height / 900.0f, 2.4f});
-    frame_ = {(width - Width * scale_) / 2, (height - Height * scale_) / 2, Width * scale_, Height * scale_};
-    navArea_ = {14, 122, Sidebar - 28, 500};
+    if (width < 320 || height < 240) { frame_ = bodyArea_ = {}; return; }
+    scale_ = std::min({width / 760.0f, height / 900.0f, 2.4f});
+    const bool navChanged = navDirty_;
     if (navDirty_) RebuildNav();
+    if (dirty_ && !IsEditing() && !IsCapturingKey() && picker_ < 0 && drag_ < 0) RebuildRows();
     const bool settings = IsSettings(current_);
-    bodyArea_ = settings ? Rect{56, 159, Width - 112, 463}
-                         : Rect{Sidebar + BodyInset, 184, Width - Sidebar - 2 * BodyInset, 438};
-    if (dirty_ && !IsEditing() && picker_ < 0 && drag_ < 0) RebuildRows();
-    if (dim_) Fill(screen, {0, 0, width, height}, 0x0b0a09, 0.61f);
-
+    const bool native = !StandardMod().empty();
+    panelWidth_ = std::min(PanelWidth, width / scale_ - 32);
+    const float frameWidth = panelWidth_ * scale_, frameHeight = PanelHeight * scale_;
+    frame_ = {(width - frameWidth) / 2, (height - frameHeight) / 2, frameWidth, frameHeight};
     Transform transform{screen, frame_.x, frame_.y, scale_};
-    const Canvas c{&transform, Transform::DrawRect, Transform::DrawLine, Transform::DrawText, Transform::Measure};
-    mouse = {(mouse.x - frame_.x) / scale_, (mouse.y - frame_.y) / scale_};
-    if (drag_ >= 0 && drag_ < static_cast<int>(rows_.size()) && std::isfinite(mouse.x)) {
-        dragValue_ = SliderValue(rows_[drag_], mouse.x);
+    const Canvas c{&transform, Transform::DrawRect, Transform::DrawLine, Transform::DrawText, Transform::Measure,
+                   Transform::NextLayer, screen.pixelsPerUnit * scale_};
+    const float inset = native ? 4.0f : BodyInset;
+    const float left = (settings ? 0.0f : Sidebar) + inset;
+    const float contentWidth = panelWidth_ - left - inset;
+    if (measuredWidth_ != contentWidth || measuredScale_ != scale_) {
+        measuredWidth_ = contentWidth;
+        measuredScale_ = scale_;
+        pageDescription_.clear();
+        if (current_ >= 0 && !settings && !native)
+            pageDescription_ = Wrap(c, pages_[current_].description, DetailSize, contentWidth);
+        rowsHeight_ = 0;
+        for (int first = 0; first < static_cast<int>(rows_.size()); first = NextLine(first)) {
+            auto& row = rows_[first];
+            const bool adjacentChecks = contentWidth >= 580 && row.type == FMP_TOGGLE &&
+                first + 1 < static_cast<int>(rows_.size()) && !rows_[first + 1].declaredPair && rows_[first + 1].type == FMP_TOGGLE;
+            row.pairStart = row.paired = row.declaredPair || adjacentChecks;
+            if (row.pairStart) {
+                rows_[first + 1].paired = true;
+                rows_[first + 1].pairStart = false;
+            }
+            const float w = row.pairStart ? (contentWidth - ButtonGap) / 2 : contentWidth;
+            for (int i = first; i < NextLine(first); ++i) rows_[i].Measure(c, w);
+            rowsHeight_ += LineHeight(first);
+        }
     }
+    const float bodyTop = HeaderHeight + (native ? 4 : 6) + static_cast<float>(pageDescription_.size()) * DetailLine;
+    const float navTop = HeaderHeight + 4;
+    const float foot = PanelHeight - FooterHeight;
+    bodyArea_ = {left, bodyTop, contentWidth, foot - bodyTop - 6};
+    navArea_ = {4, navTop, Sidebar - 8, foot - navTop - 4};
+    rowFirst_ = std::clamp(rowFirst_, 0, LastFirstRow());
+    if (rowFirst_ > 0 && rows_[rowFirst_ - 1].pairStart) --rowFirst_;
+    RevealNav(-1);
+    if (navChanged && current_ >= 0) {
+        const auto selected = std::find_if(nav_.begin(), nav_.end(), [&](const NavItem& item) { return item.page == current_; });
+        if (selected != nav_.end()) RevealNav(static_cast<int>(selected - nav_.begin()));
+    }
+    if (dim_) Fill(screen, {0, 0, width, height}, Shadow, 0.61f);
+    mouse = {(mouse.x - frame_.x) / scale_, (mouse.y - frame_.y) / scale_};
+    if (drag_ >= 0 && drag_ < static_cast<int>(rows_.size()) && std::isfinite(mouse.x))
+        dragValue_ = SliderValue(rows_[drag_], mouse.x);
 
     const float alpha = BackgroundAlpha();
-    Fill(c, {Width, 10, 7, Height - 10}, Shadow, 0.28f * alpha);
-    Fill(c, {9, Height, Width - 13, 7}, Shadow, 0.28f * alpha);
-    Cut(c, {1, 1, Width - 2, 65}, 13, Header, alpha, TopLeft);
-    if (settings) {
-        Fill(c, {1, 66, Width - 2, 570}, Body, alpha);
-    } else {
-        Fill(c, {1, 66, Sidebar - 1, 570}, Side, alpha);
-        Fill(c, {Sidebar, 66, Width - Sidebar - 1, 570}, Body, alpha);
-        Fill(c, {Sidebar - 1, 66, 1, 570}, Line);
+    Fill(c, {0, 0, panelWidth_, HeaderHeight}, Header, alpha);
+    Fill(c, {0, foot, panelWidth_, FooterHeight}, Footer, alpha);
+    const float split = settings ? 0.0f : Sidebar;
+    if (!settings) Fill(c, {0, HeaderHeight, Sidebar, foot - HeaderHeight}, Side, alpha);
+    Fill(c, {split, HeaderHeight, panelWidth_ - split, foot - HeaderHeight}, Body, alpha);
+    Outline(c, {0, 0, panelWidth_, PanelHeight}, Edge);
+    Fill(c, {0, 0, panelWidth_, 2}, Orange);
+    Fill(c, {1, HeaderHeight - 1, panelWidth_ - 2, 1}, Line);
+    Fill(c, {1, foot, panelWidth_ - 2, 1}, Line);
+    if (!settings) {
+        Fill(c, {Sidebar - 1, 2, 1, foot - 2}, Line);
+        Label(c, {12, 2, Sidebar - 24, HeaderHeight - 3}, Text("panel.title"), 19, Ink);
     }
-    Cut(c, {1, 636, Width - 2, 43}, 13, Footer, alpha, BottomRight);
-    Fill(c, {0, 14, 1, Height - 14}, Edge);
-    Fill(c, {Width - 1, 0, 1, Height - 14}, Edge);
-    Fill(c, {0, Height - 1, Width - 14, 1}, Edge);
-    Segment(c, {0, 14}, {14, 0}, Edge, 1);
-    Segment(c, {Width - 14, Height - 1}, {Width - 1, Height - 14}, Edge, 1);
-    Fill(c, {1, 66, Width - 2, 1}, Line);
-    Fill(c, {1, 636, Width - 2, 1}, Line);
-    Fill(c, {15, 0, Width - 16, 3}, Orange);
-    Fill(c, {15, 3, Width - 16, 1}, OrangeLo);
-
-    Fill(c, {24, 21, 5, 26}, Orange);
-    Label(c, {42, 14, Width - 288, 40}, Text(settings ? "settings.category" : "panel.title"), 27, Ink);
-    for (int i = 0; i < 10; ++i) {
-        const float x = Width - 238 + i * 11.0f;
-        Segment(c, {x, 46}, {x + 12, 22}, i < 6 ? 0x6b5038 : Orange, 3.0f);
-    }
-    const Rect close{Width - 58, 14, 40, 40};
+    const float titleLeft = split + BodyInset;
+    const auto title = current_ >= 0 ? std::wstring_view(pages_[current_].title) : std::wstring_view(Text("nav.categories"));
+    Label(c, {titleLeft, 2, panelWidth_ - titleLeft - 54, HeaderHeight - 3}, title, 23, Ink);
+    const Rect close{panelWidth_ - 40, 5, 34, 32};
     const bool closeHover = close.Contains(mouse);
-    Box(c, close, 6, closeHover ? 0x5b3d27 : 0x2f2b27, closeHover ? Orange : Line);
+    if (closeHover) Fill(c, close, Orange);
     const Point centre{close.x + close.w / 2, close.y + close.h / 2};
-    Segment(c, {centre.x - 6, centre.y - 6}, {centre.x + 6, centre.y + 6}, closeHover ? Knob : Ink, 2);
-    Segment(c, {centre.x + 6, centre.y - 6}, {centre.x - 6, centre.y + 6}, closeHover ? Knob : Ink, 2);
+    Segment(c, {centre.x - 6, centre.y - 6}, {centre.x + 6, centre.y + 6}, closeHover ? OnOrange : Ink, 2);
+    Segment(c, {centre.x + 6, centre.y - 6}, {centre.x - 6, centre.y + 6}, closeHover ? OnOrange : Ink, 2);
     hits_.push_back({close, Target::Close, 0});
     if (Focused(Target::Close)) Outline(c, close, OrangeHi, 2);
 
@@ -1084,45 +1185,42 @@ void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
 
 void Panel::DrawFooter(const Canvas& c, Point mouse) {
     const bool settings = IsSettings(current_);
-    const Rect action{12, 639, Sidebar - 24, 37};
+    const float y = PanelHeight - FooterHeight + 1;
+    const Rect action{1, y, Sidebar - 2, FooterHeight - 2};
     const bool hover = action.Contains(mouse);
     if (hover) Fill(c, action, Hover);
     if ((hover && highContrast_) || Focused(Target::Settings)) Outline(c, action, Ink, 2);
-    const Point icon{action.x + 21, action.y + action.h / 2};
+    const Point icon{action.x + 18, action.y + action.h / 2};
     if (settings) {
-        Segment(c, {icon.x - 7, icon.y}, {icon.x + 9, icon.y}, OrangeHi, 2);
-        Segment(c, {icon.x - 7, icon.y}, {icon.x, icon.y - 7}, OrangeHi, 2);
-        Segment(c, {icon.x - 7, icon.y}, {icon.x, icon.y + 7}, OrangeHi, 2);
+        Segment(c, {icon.x - 6, icon.y}, {icon.x + 6, icon.y}, OrangeHi, 2);
+        Segment(c, {icon.x - 6, icon.y}, {icon.x, icon.y - 6}, OrangeHi, 2);
+        Segment(c, {icon.x - 6, icon.y}, {icon.x, icon.y + 6}, OrangeHi, 2);
     } else Gear(c, icon, OrangeHi);
-    Label(c, {action.x + 41, action.y, action.w - 47, action.h},
-          Text(settings ? "settings.back" : "settings.category"), 15, hover ? OrangeHi : Ink);
+    Label(c, {action.x + 34, y, action.w - 40, action.h},
+          Text(settings ? "settings.back" : "settings.category"), 15, Ink);
     hits_.push_back({action, Target::Settings, 0});
     if (IsEditing()) {
         const auto button = [&](float x, const wchar_t* label, Target target) {
-            const Rect rect{x, 644, 76, 28};
-            const bool hover = rect.Contains(mouse);
-            const bool primary = target == Target::ApplyInput;
-            Box(c, rect, 5, hover ? (primary ? 0x6b4a2c : Hover) : primary ? Selected : Quiet,
-                highContrast_ && hover ? Ink : hover ? OrangeHi : primary ? OrangeLo : Line);
-            Label(c, rect, label, 15, primary ? OrangeHi : Ink, Align::Center);
-            hits_.push_back({rect, target, edit_});
+            const Rect box{x, y + 2, 76, FooterHeight - 6};
+            DrawButton(c, box, label, true, box.Contains(mouse), highContrast_);
+            hits_.push_back({box, target, edit_});
         };
-        Label(c, {Sidebar + 12, 644, Width - Sidebar - 380, 28}, rows_[edit_].label, 14, Muted);
-        button(Width - 346, Text("input.paste"), Target::PasteInput);
-        button(Width - 264, Text("input.clear"), Target::ClearInput);
-        button(Width - 182, Text("input.cancel"), Target::CancelInput);
-        button(Width - 100, Text("input.apply"), Target::ApplyInput);
+        Label(c, {Sidebar + BodyInset, y, panelWidth_ - Sidebar - 350, action.h}, rows_[edit_].label, 14, Muted);
+        button(panelWidth_ - 326, Text("input.paste"), Target::PasteInput);
+        button(panelWidth_ - 246, Text("input.clear"), Target::ClearInput);
+        button(panelWidth_ - 166, Text("input.cancel"), Target::CancelInput);
+        button(panelWidth_ - 86, Text("input.apply"), Target::ApplyInput);
         return;
     }
-    if ((!settings && nav_.size() > static_cast<size_t>(navArea_.h / NavHeight)) || LastFirstRow() > 0) {
-        Label(c, {Sidebar + 12, 644, 460, 28}, Text("footer.scroll"), 14, Muted);
-    }
-    const auto label = Shortcuts[static_cast<int>(shortcut_)];
-    const float width = std::max(48.0f, TextWidth(c, label, 15) + 22);
-    const Rect key{Width - 22 - width, 646, width, 26};
-    Cut(c, {key.x, key.y + 2, key.w, key.h}, 5, 0x141210);
-    Box(c, {key.x, key.y, key.w, key.h - 1}, 5, 0x35291e, OrangeLo);
-    Label(c, {key.x, key.y, key.w, key.h - 1}, label, 15, OrangeHi, Align::Center);
+    const auto& label = shortcutLabel_;
+    const float width = TextWidth(c, label, 15) + 18;
+    const Rect key{panelWidth_ - BodyInset - width, y + 4, width, action.h - 8};
+    const Rect hint{Sidebar + BodyInset, y, key.x - Sidebar - 2 * BodyInset, action.h};
+    if (IsCapturingKey()) Label(c, hint, Text("keybind.cancel"), 14, OrangeHi);
+    else if ((!settings && nav_.size() > static_cast<size_t>(navArea_.h / NavHeight)) || rowsHeight_ > bodyArea_.h + 0.5f)
+        Label(c, hint, Text("footer.scroll"), 14, Muted);
+    Outline(c, key, FieldEdge);
+    Label(c, key, label, 15, Ink, Align::Center);
 }
 
 const Panel::Hit* Panel::HitAt(Point mouse) const {
@@ -1153,79 +1251,44 @@ void Panel::Play(Sound sound) const {
 
 void Panel::DrawNavigation(const Canvas& c, Point mouse) {
     const int limit = static_cast<int>(nav_.size());
-    Label(c, {24, 80, Sidebar - 96, 28}, Text("nav.categories"), 15, Muted);
-    const std::wstring total = std::to_wstring(pages_.size() - (Find("FactoryModPanel", "display") >= 0 ? 1 : 0));
-    const float badge = std::max(24.0f, TextWidth(c, total, 12) + 14.0f);
-    Box(c, {Sidebar - 24 - badge, 84, badge, 20}, 4, Quiet, Line);
-    Label(c, {Sidebar - 24 - badge, 84, badge, 20}, total, 12, Faint, Align::Center);
-    Fill(c, {24, 112, Sidebar - 48, 1}, Line);
-
     const int last = std::min(limit, navFirst_ + static_cast<int>(navArea_.h / NavHeight));
+    const bool scroll = last - navFirst_ < limit;
     for (int index = navFirst_; index < last; ++index) {
         const NavItem& item = nav_[index];
-        const Rect box{navArea_.x, navArea_.y + (index - navFirst_) * NavHeight, navArea_.w - 10, NavHeight - 4};
+        const Rect box{navArea_.x, navArea_.y + (index - navFirst_) * NavHeight,
+                       navArea_.w - (scroll ? 5 : 0), NavHeight - 1};
         const bool group = item.page < 0;
         const bool active = !group && item.page == current_;
         const bool hover = box.Contains(mouse) && picker_ < 0;
         const bool parent = group && current_ >= 0 && pages_[current_].group == item.group;
         const float center = box.y + box.h / 2;
-        if (active) {
-            Fill(c, box, Selected);
-            Fill(c, {box.x, box.y, 3, box.h}, Orange);
-        } else if (hover) {
-            Fill(c, box, Hover);
-        }
-        if ((hover && highContrast_) || Focused(Target::Nav, index)) Outline(c, box, Ink, 2);
+        if (active || hover || group) Fill(c, box, active ? Orange : hover ? Hover : Header, active ? 1 : BackgroundAlpha());
         if (group) {
-            int members = 0;
-            for (const Page& page : pages_) {
-                if (page.group == item.group) ++members;
-            }
-            Chevron(c, {box.x + 16, center}, !folded_.contains(item.group), parent ? OrangeHi : Muted);
-            const float countWidth = TextWidth(c, std::to_wstring(members), 12);
-            Label(c, {box.x + 32, box.y, box.w - 48 - countWidth, box.h}, item.label, 15, parent ? Ink : Muted);
-            Label(c, {box.x + box.w - 44, box.y, 34, box.h}, std::to_wstring(members), 12,
-                  parent ? OrangeHi : Faint, Align::Right);
+            Chevron(c, {box.x + 10, center}, !folded_.contains(item.group), parent ? OrangeHi : Muted);
+            Label(c, {box.x + 22, box.y, box.w - 27, box.h}, item.label, 16, parent ? Ink : Muted);
         } else {
-            const bool tail = index + 1 >= limit || nav_[index + 1].group != item.group;
-            Fill(c, {box.x + 16, box.y, 1, tail ? box.h / 2 : box.h}, Line);
-            Fill(c, {box.x + 16, center - 1, 9, 1}, active ? Orange : Line);
-            Label(c, {box.x + 34, box.y, box.w - 44, box.h}, item.label, 15, active ? OrangeHi : Muted);
+            Label(c, {box.x + 23, box.y, box.w - 29, box.h}, item.label, 16, active ? OnOrange : Ink);
         }
+        const bool outline = (hover && highContrast_) || Focused(Target::Nav, index);
+        if (outline || active) Outline(c, box, Ink, outline ? 2.0f : 1.0f);
         hits_.push_back({box, Target::Nav, index});
     }
-    Scrollbar(c, {navArea_.x + navArea_.w - 4, navArea_.y + 2, 4, navArea_.h - 4}, navFirst_, last, limit);
+    if (scroll) Scrollbar(c, {navArea_.x + navArea_.w - 3, navArea_.y, 3, navArea_.h}, navFirst_, last, limit);
 }
 
 void Panel::DrawPage(const Canvas& c, Point mouse) {
     const float left = bodyArea_.x;
-    const float right = bodyArea_.x + bodyArea_.w;
     const float center = left + bodyArea_.w / 2;
-    if (current_ < 0 || current_ >= static_cast<int>(pages_.size())) {
-        EmptyGlyph(c, {center, bodyArea_.y + 44}, Faint);
-        Label(c, {left, bodyArea_.y + 104, bodyArea_.w, 30},
-              Text("page.noPages"), 18, Muted, Align::Center);
-        return;
+    float descriptionY = HeaderHeight + 3;
+    for (const auto& line : pageDescription_) {
+        Label(c, {left, descriptionY, bodyArea_.w, DetailLine}, line, DetailSize, Muted);
+        descriptionY += DetailLine;
     }
-    const Page& page = pages_[current_];
-    const bool settings = IsSettings(current_);
-    if (!settings) {
-        const std::wstring owner = Widen(page.build ? page.mod : page.id);
-        Fill(c, {left, 93, 4, 4}, Orange);
-        const float chip = std::min(TextWidth(c, owner, 12) + 22, bodyArea_.w * 0.4f);
-        Label(c, {left + 12, 82, bodyArea_.w - chip - 24, 26}, page.category, 14, Muted);
-        Box(c, {right - chip, 84, chip, 22}, 4, Quiet, Line);
-        Label(c, {right - chip, 84, chip, 22}, owner, 12, Faint, Align::Center);
-    }
-    Label(c, {left, bodyArea_.y - 80, bodyArea_.w, 42}, page.title, 27, Ink);
-    Label(c, {left, bodyArea_.y - 36, bodyArea_.w, 24}, page.description, 15, Muted);
-    Fill(c, {left, bodyArea_.y - 8, bodyArea_.w, 1}, Line);
-    Fill(c, {left, bodyArea_.y - 9, 64, 2}, Orange);
-    if (!page.build && !editorFailed_) return;
+    if (current_ >= 0 && !pages_[current_].build && !editorFailed_) return;
     if (rows_.empty()) {
-        const wchar_t* message = Text(failed_ || editorFailed_ ? "page.failed" : "page.empty");
-        EmptyGlyph(c, {center, bodyArea_.y + 56}, failed_ ? Orange : Faint);
-        Label(c, {left, bodyArea_.y + 116, bodyArea_.w, 30}, message, 17, Muted, Align::Center);
+        const auto* message = Text(current_ < 0 ? "page.noPages" : failed_ || editorFailed_ ? "page.failed" : "page.empty");
+        EmptyGlyph(c, {center, bodyArea_.y + 4}, failed_ || editorFailed_ ? Orange : Faint);
+        Label(c, {left, bodyArea_.y + 52, bodyArea_.w, 28}, message, 17, Muted, Align::Center);
         return;
     }
 
@@ -1234,8 +1297,8 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
     int last = rowFirst_;
     for (; last < static_cast<int>(rows_.size()); last = NextLine(last)) {
         const float h = LineHeight(last);
-        if (y + h > bodyArea_.y + bodyArea_.h) break;
-        Rect box{bodyArea_.x, y, bodyArea_.w - 12, h - 6};
+        if (y + h > bodyArea_.y + bodyArea_.h + 0.01f) break;
+        Rect box{bodyArea_.x, y, bodyArea_.w, h - RowGap};
         if (rows_[last].pairStart) box.w = (box.w - ButtonGap) / 2;
         for (int i = last; i < NextLine(last); ++i) {
             DrawRow(c, rows_[i], box, i, mouse);
@@ -1244,75 +1307,64 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
         }
         y += h;
     }
-    Scrollbar(c, {bodyArea_.x + bodyArea_.w - 4, bodyArea_.y + 3, 4, bodyArea_.h - 6},
+    Scrollbar(c, {bodyArea_.x + bodyArea_.w + 3, bodyArea_.y, 3, bodyArea_.h},
               rowFirst_, last, static_cast<int>(rows_.size()));
     if (anchor.w > 0) DrawChoices(c, anchor, mouse);
     else picker_ = -1;
 }
 
 void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point mouse) {
-    if (row.type == FMP_SECTION) {
-        const float width = std::min(TextWidth(c, row.label, 16), box.w - 36);
-        Fill(c, {box.x, box.y + 12, 3, 16}, Orange);
-        Label(c, {box.x + 12, box.y + 6, width + 6, 28}, row.label, 16, Orange);
-        Fill(c, {box.x + 26 + width, box.y + 19, box.w - 36 - width, 1}, LineSoft);
-        return;
-    }
+    const bool section = row.type == FMP_SECTION;
+    const bool text = row.type == FMP_TEXT;
     const bool interactive = row.Actionable();
-    const bool active = edit_ == index || drag_ == index || picker_ == index;
-    const bool hover = interactive && box.Contains(mouse) && picker_ < 0;
-    if (row.type == FMP_TEXT) {
-        Fill(c, box, Quiet, BackgroundAlpha());
-        Fill(c, {box.x, box.y, 3, box.h}, QuietBar);
-    } else {
-        const bool highlight = (hover && highContrast_) || Focused(Target::Row, index);
-        const uint32_t border = highlight ? Ink : active ? Orange : hover ? Line : LineSoft;
-        const uint32_t fill = active ? CardFocus : row.disabled ? CardOff : hover ? CardHover : Card;
-        Fill(c, box, fill, BackgroundAlpha());
-        Outline(c, box, border, active || highlight ? 2.0f : 1.0f);
-        if (active) Fill(c, {box.x, box.y, 3, box.h}, Orange);
-    }
-    if (interactive) hits_.push_back({box, Target::Row, index});
-    Rect rail = Rail(box, row.paired, row.type);
-    const float buttonCount = static_cast<float>(row.buttons.size());
-    if (row.type == FMP_BUTTON_ROW) {
-        const float width = std::clamp(buttonCount * (GroupButtonWidth + ButtonGap) - ButtonGap, rail.w, box.w - 160);
-        rail.x += rail.w - width;
-        rail.w = width;
-    }
-    const float left = box.x + (row.paired ? 12 : 18);
-    const float labelWidth = (row.type >= FMP_TOGGLE && !row.paired ? rail.x : box.x + box.w) - left - 14;
-    const float center = rail.y + rail.h / 2;
-    const uint32_t title = row.disabled ? Muted : Ink;
-    if (row.description.empty() && !row.paired) {
-        Label(c, {left, box.y, labelWidth, box.h}, row.label, 17, title);
-    } else {
-        Label(c, {left, box.y + 8, labelWidth, 24}, row.label, 17, title);
-        if (!row.description.empty()) Label(c, {left, box.y + 32, labelWidth, 22}, row.description, 14, Muted);
-    }
+    const bool active = edit_ == index || drag_ == index || picker_ == index || capture_ == index;
+    const Rect target{box.x, box.y, row.hitWidth, box.h};
+    const bool hover = interactive && target.Contains(mouse) && picker_ < 0;
+    const bool lit = hover && !active;
+    if (section) Fill(c, box, Header, BackgroundAlpha());
+    if (row.paired && !row.pairStart)
+        Fill(c, {box.x - ButtonGap / 2, box.y + 4, 1, box.h - 8}, Line);
+    if (lit || active) Fill(c, target, lit ? Orange : CardFocus);
+    if (section) Fill(c, {box.x, box.y + 5, 2, box.h - 10}, Orange);
+    else if (active || Focused(Target::Row, index) || (hover && highContrast_))
+        Outline(c, target, active ? OrangeHi : Ink, 2);
+    if (interactive) hits_.push_back({target, Target::Row, index});
 
+    const Rect rail = row.ControlBox(box);
+    const float left = box.x + row.labelX;
+    const float textHeight = static_cast<float>(row.labelLines.size()) * LabelLine;
+    const float top = box.y + (box.h - row.primaryHeight - static_cast<float>(row.detailLines.size()) * DetailLine) / 2;
+    float y = top + (row.stacked ? 0 : (row.primaryHeight - textHeight) / 2);
+    const uint32_t title = lit ? OnOrange : row.disabled || row.inlineValue ? Muted : section ? OrangeHi : Ink;
+    for (const auto& line : row.labelLines) {
+        Label(c, {left, y, row.labelWidth, LabelLine}, line, LabelSize, title);
+        y += LabelLine;
+    }
+    y = top + row.primaryHeight;
+    for (const auto& line : row.detailLines) {
+        Label(c, {left, y, box.w - row.labelX - RowInset, DetailLine}, line, DetailSize, lit ? OnOrange : Muted);
+        y += DetailLine;
+    }
+    if (row.inlineValue)
+        Label(c, {box.x + row.valueX, box.y, box.w - row.valueX - RowInset, box.h}, row.description, DetailSize, OrangeHi);
+    if (section || text) return;
+
+    const float center = rail.y + rail.h / 2;
     switch (row.type) {
     case FMP_TOGGLE: {
         const bool on = row.value != 0;
-        const Rect control{rail.x + rail.w - 54, center - 12, 54, 24};
-        if (on && !row.disabled) {
-            Round(c, {control.x - 3, control.y - 3, control.w + 6, control.h + 6}, 15, Orange, 0.16f);
-        }
-        Round(c, control, 12, on ? OrangeHi : hover ? Faint : Line);
-        Round(c, Inset(control, 1), 11, on ? (row.disabled ? OrangeLo : Orange) : Field);
-        Round(c, {on ? control.x + control.w - 21 : control.x + 3, control.y + 3, 18, 18}, 9,
-              on ? Knob : row.disabled ? Disabled : Muted);
-        Label(c, {control.x - 72, center - 15, 60, 30},
-              Text(on ? "row.on" : "row.off"),
-              14, row.disabled ? Disabled : on ? OrangeHi : Muted, Align::Right);
+        const Rect control = rail;
+        Fill(c, control, Field);
+        Outline(c, control, row.disabled ? Line : FieldEdge);
+        if (on) Check(c, {control.x + CheckSize / 2, center}, 7, row.disabled ? Faint : Ink);
         break;
     }
     case FMP_BUTTON:
-        DrawButton(c, RightField(rail, row.paired ? rail.w : ButtonWidth),
-                   row.button.empty() ? Text("row.run") : row.button, !row.disabled, hover);
+        DrawButton(c, rail,
+                   row.button.empty() ? Text("row.run") : row.button, !row.disabled, hover, highContrast_);
         break;
     case FMP_BUTTON_ROW: {
-        const float width = (rail.w + ButtonGap) / buttonCount - ButtonGap;
+        const float width = (rail.w + ButtonGap) / static_cast<float>(row.buttons.size()) - ButtonGap;
         Rect field{rail.x, center - FieldHeight * 0.5f, width, FieldHeight};
         for (size_t i = 0; i < row.buttons.size(); ++i) {
             const Button& button = row.buttons[i];
@@ -1342,28 +1394,33 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
         if (dragging) Round(c, {knob - 12, center - 12, 24, 24}, 12, Orange, 0.24f);
         Round(c, {knob - 8, center - 8, 16, 16}, 8, row.disabled ? Faint : dragging ? Knob : OrangeHi);
         const Rect readout{rail.x + rail.w - 86, center - 15, 86, 30};
-        Box(c, readout, 4, Field, dragging ? Orange : Line);
+        Box(c, readout, Field, dragging ? Orange : FieldEdge);
         Label(c, Inset(readout, 4), Number(value) + row.unit, 15, row.disabled ? Disabled : Ink, Align::Center);
         if (dragging) sliderTrack_ = track;
         break;
     }
     case FMP_CHOICE: {
         const bool open = picker_ == index;
-        const Rect field = RightField(rail, row.paired ? rail.w : ChoiceWidth);
-        Box(c, field, 5, Field, open ? Orange : hover ? Faint : Line);
+        const Rect field = rail;
+        Box(c, field, Field, open ? Orange : FieldEdge);
         Label(c, {field.x + 12, field.y, field.w - 40, field.h},
               row.choices[static_cast<size_t>(row.value)], 15, row.disabled ? Disabled : Ink);
-        Chevron(c, {field.x + field.w - 18, center}, !open, row.disabled ? Disabled : open ? OrangeHi : Orange);
+        Chevron(c, {field.x + field.w - 14, center}, !open, row.disabled ? Disabled : Ink);
         break;
     }
     case FMP_INPUT:
-        DrawInput(c, row, RightField(rail, row.paired ? rail.w : InputWidth), edit_ == index);
+        DrawInput(c, row, rail, edit_ == index);
+        break;
+    case FMP_KEYBIND:
+        Box(c, rail, Field, active ? Orange : FieldEdge);
+        Label(c, Inset(rail, 4), active ? row.button : row.text,
+              15, row.disabled ? Disabled : active ? OrangeHi : Ink, Align::Center);
         break;
     case FMP_STEPPER: {
-        const Rect field = RightField(rail, row.paired ? rail.w : ChoiceWidth);
+        const Rect field = rail;
         const Rect minus{field.x, field.y, FieldHeight, FieldHeight};
         const Rect plus{field.x + field.w - FieldHeight, field.y, FieldHeight, FieldHeight};
-        Box(c, field, 5, Field, Line);
+        Box(c, field, Field, FieldEdge);
         Label(c, {minus.x + minus.w + 3, field.y, field.w - 2 * FieldHeight - 6, field.h},
               Number(row.value) + row.unit, 15, row.disabled ? Disabled : Ink, Align::Center);
         for (size_t i = 0; i < 2; ++i) {
@@ -1375,22 +1432,22 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
         break;
     }
     case FMP_SEGMENTED: {
-        const Rect field = RightField(rail, rail.w);
+        const Rect field = rail;
         const float width = (field.w + 3) / static_cast<float>(row.choices.size()) - 3;
         for (size_t i = 0; i < row.choices.size(); ++i) {
             const Rect part{field.x + static_cast<float>(i) * (width + 3), field.y, width, field.h};
             const bool selected = i == static_cast<size_t>(row.value);
             const bool over = interactive && part.Contains(mouse) && picker_ < 0;
-            Box(c, part, 4, selected ? Selected : over ? Hover : Field,
-                over && highContrast_ ? Ink : selected ? Orange : Line);
-            if (selected) Fill(c, {part.x + 5, part.y + part.h - 3, part.w - 10, 2}, OrangeHi);
-            Label(c, Inset(part, 4), row.choices[i], 14, row.disabled ? Disabled : selected ? OrangeHi : Ink, Align::Center);
+            Box(c, part, selected ? Selected : over ? Hover : Field,
+                over && highContrast_ ? Ink : selected ? Orange : FieldEdge);
+            if (selected) Fill(c, {part.x + 1, part.y + part.h - 3, part.w - 2, 2}, Orange);
+            Label(c, Inset(part, 3), row.choices[i], 15, row.disabled ? Faint : selected ? OrangeHi : Ink, Align::Center);
             if (interactive) hits_.push_back({part, Target::Segment, index, i});
         }
         break;
     }
     case FMP_PROGRESS: {
-        const float width = row.paired ? rail.w : InputWidth;
+        const float width = rail.w;
         const Rect meter{rail.x + rail.w - width, center + 4, width, 8};
         Round(c, meter, 4, Field);
         if (row.value > 0) {
@@ -1408,12 +1465,12 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
 }
 
 void Panel::DrawInput(const Canvas& c, const Row& row, Rect box, bool active) {
-    Box(c, box, 5, Field, active ? Orange : 0x5a5148, active ? 2.0f : 1.0f);
+    Box(c, box, Field, active ? Orange : FieldEdge, active ? 2.0f : 1.0f);
     const bool masked = (row.inputFlags & FMP_INPUT_MASKED) != 0;
     const auto& value = active ? edited_ : row.text;
     const std::wstring display = masked ? std::wstring(value.size(), L'•') : value;
     constexpr float FontSize = 15;
-    const Rect inner = Inset(box, 11);
+    const Rect inner{box.x + 8, box.y, box.w - 16, box.h};
     if (display.empty() && !active) {
         Label(c, inner, Text("input.hint"), FontSize, Faint);
         return;
@@ -1441,19 +1498,29 @@ void Panel::DrawInput(const Canvas& c, const Row& row, Rect box, bool active) {
 void Panel::DrawChoices(const Canvas& c, Rect anchor, Point mouse) {
     const Row& row = rows_[picker_];
     const int length = static_cast<int>(row.choices.size());
-    const int last = std::min(length, optionFirst_ + MaxOptionsVisible);
-    constexpr float itemHeight = 32;
-    const Rect rail = Rail(anchor, row.paired, row.type);
-    const Rect field = RightField(rail, row.paired ? rail.w : ChoiceWidth);
-    const float height = (last - optionFirst_) * itemHeight + 10;
-    float y = field.y + field.h + 4;
-    if (y + height > bodyArea_.y + bodyArea_.h) y = field.y - height - 4;
-    y = std::max(y, bodyArea_.y);
+    const Rect field = row.ControlBox(anchor);
+    const float above = field.y - bodyArea_.y - 1;
+    const float below = bodyArea_.y + bodyArea_.h - field.y - field.h - 1;
+    const int preferred = std::min(length, MaxOptionsVisible);
+    const bool down = below >= preferred * OptionHeight + 4 || below >= above;
+    const int capacity = std::max(1, static_cast<int>(((down ? below : above) - 4) / OptionHeight));
+    const int visible = std::min(preferred, capacity);
+    if (visible != visibleOptions_) {
+        optionFirst_ = std::clamp(optionFirst_, std::max(0, optionCursor_ - visible + 1), optionCursor_);
+        visibleOptions_ = visible;
+    }
+    optionFirst_ = std::min(optionFirst_, length - visible);
+    const int last = optionFirst_ + visible;
+    const float height = visible * OptionHeight + 4;
+    const float y = down ? field.y + field.h + 1 : field.y - height - 1;
     const Rect menu{field.x, y, field.w, height};
+    // Slate batches glyphs and boxes separately within one layer.
+    c.nextLayer(c.context);
     Fill(c, {menu.x - 3, menu.y + 5, menu.w + 6, menu.h}, Shadow, 0.4f);
-    Box(c, menu, 6, Side, Orange);
+    Box(c, menu, Side, FieldEdge);
+    c.nextLayer(c.context);
     for (int i = optionFirst_; i < last; ++i) {
-        const Rect option{menu.x + 5, menu.y + 5 + (i - optionFirst_) * itemHeight, menu.w - 10, itemHeight};
+        const Rect option{menu.x + 2, menu.y + 2 + (i - optionFirst_) * OptionHeight, menu.w - 4, OptionHeight};
         const bool current = i == static_cast<int>(row.value);
         const bool hover = option.Contains(mouse);
         if (current || hover) Fill(c, option, current ? Selected : Hover);
@@ -1517,6 +1584,10 @@ void Panel::ActivateRow(int index) {
     case FMP_TOGGLE:
         Dispatch(index, row.value == 0);
         break;
+    case FMP_KEYBIND:
+        Play(Sound::Move);
+        capture_ = index;
+        break;
     case FMP_BUTTON:
         Dispatch(index, 0);
         break;
@@ -1524,6 +1595,7 @@ void Panel::ActivateRow(int index) {
         Play(Sound::Move);
         picker_ = index;
         optionCursor_ = static_cast<int>(row.value);
+        visibleOptions_ = 0;
         optionFirst_ = std::clamp(optionCursor_, 0, std::max(0, static_cast<int>(row.choices.size()) - MaxOptionsVisible));
         break;
     case FMP_INPUT:
@@ -1555,11 +1627,16 @@ bool Panel::Focused(Target target, int index, size_t button) const {
     return keyboardFocus_ && focus_ == Focus{target, index, button};
 }
 
+bool Panel::FocusOnEditor() const {
+    return Focused(Target::Editor);
+}
+
 std::vector<Panel::Focus> Panel::FocusOrder() const {
     std::vector<Focus> order;
     if (!IsSettings(current_)) {
         for (int i = 0; i < static_cast<int>(nav_.size()); ++i) order.push_back({Target::Nav, i});
     }
+    if (!StandardMod().empty() && !editorFailed_) order.push_back({Target::Editor});
     for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
         const Row& row = rows_[i];
         if (row.Actionable()) order.push_back({Target::Row, i});
@@ -1602,6 +1679,10 @@ void Panel::MoveFocus(int direction) {
 bool Panel::Key(PanelKey key) {
     if (frame_.w <= 0) return key != PanelKey::Back;
     keyboardFocus_ = true;
+    if (IsCapturingKey()) {
+        if (key == PanelKey::Back) capture_ = -1;
+        return true;
+    }
     if (IsEditing()) {
         if (key == PanelKey::Activate) FinishInput(true);
         else if (key == PanelKey::Back) FinishInput(false);
@@ -1614,7 +1695,7 @@ bool Panel::Key(PanelKey key) {
             const bool forward = key == PanelKey::Next || key == PanelKey::Right || key == PanelKey::Down;
             optionCursor_ = std::clamp(optionCursor_ + (forward ? 1 : -1), 0,
                                        static_cast<int>(rows_[picker_].choices.size()) - 1);
-            optionFirst_ = std::clamp(optionFirst_, std::max(0, optionCursor_ - MaxOptionsVisible + 1), optionCursor_);
+            optionFirst_ = std::clamp(optionFirst_, std::max(0, optionCursor_ - std::max(1, visibleOptions_) + 1), optionCursor_);
         }
         return true;
     }
@@ -1648,6 +1729,14 @@ void Panel::BeginInput(int index) {
     edited_ = rows_[index].text;
     caret_ = edited_.size();
     selection_ = !edited_.empty();
+}
+
+bool Panel::CaptureKey(uint32_t chord) {
+    if (!IsCapturingKey()) return false;
+    const auto label = FmpKeys::Format(chord);
+    if (label.empty()) return false;
+    Dispatch(std::exchange(capture_, -1), chord, label.c_str());
+    return true;
 }
 
 void Panel::FinishInput(bool submit) {
@@ -1727,9 +1816,12 @@ void Panel::EditInput(TextKey key) {
 }
 
 void Panel::RevealNav(int index) {
+    if (navArea_.h <= 0) return;
     const int shown = std::max(1, static_cast<int>(navArea_.h / NavHeight));
     if (index >= 0) navFirst_ = std::clamp(navFirst_, std::max(0, index - shown + 1), index);
     navFirst_ = std::min(navFirst_, std::max(0, static_cast<int>(nav_.size()) - shown));
+    if (shown > 1 && navFirst_ == index && index > 0 && nav_[index].page >= 0 && nav_[index - 1].page < 0)
+        --navFirst_;
 }
 
 int Panel::LastFirstRow() const {
@@ -1748,15 +1840,15 @@ int Panel::PreviousLine(int index) const { return index < 2 ? 0 : index - (rows_
 int Panel::NextLine(int index) const { return index + (rows_[index].pairStart ? 2 : 1); }
 float Panel::LineHeight(int index) const {
     const Row& row = rows_[index];
-    return row.pairStart ? std::max(row.Height(), rows_[index + 1].Height()) : row.Height();
+    return row.pairStart ? std::max(row.height, rows_[index + 1].height) : row.height;
 }
 
 void Panel::Wheel(Point mouse, int direction) {
-    if (!frame_.Contains(mouse) || IsEditing() || drag_ >= 0) return;
+    if (!frame_.Contains(mouse) || IsEditing() || IsCapturingKey() || drag_ >= 0) return;
     mouse = {(mouse.x - frame_.x) / scale_, (mouse.y - frame_.y) / scale_};
     if (picker_ >= 0) {
         const int count = static_cast<int>(rows_[picker_].choices.size());
-        optionFirst_ = std::clamp(optionFirst_ + direction, 0, std::max(0, count - MaxOptionsVisible));
+        optionFirst_ = std::clamp(optionFirst_ + direction, 0, std::max(0, count - std::max(1, visibleOptions_)));
     } else if (!IsSettings(current_) && navArea_.Contains(mouse)) {
         const int shown = static_cast<int>(navArea_.h / NavHeight);
         navFirst_ = std::clamp(navFirst_ + direction, 0, std::max(0, static_cast<int>(nav_.size()) - shown));
@@ -1793,6 +1885,11 @@ bool Panel::Pointer(Point mouse, bool pressed) {
     }
     if (hit && hit->target == Target::Settings) {
         ToggleSettings();
+        return true;
+    }
+
+    if (IsCapturingKey()) {
+        capture_ = -1;
         return true;
     }
 
@@ -1836,9 +1933,10 @@ bool Panel::Pointer(Point mouse, bool pressed) {
         if (rows_[index].value != option) Dispatch(index, option);
     } else if (hit->target == Target::Row) {
         const auto& row = rows_[index];
-        const Rect rail = Rail(hit->rect, row.paired, row.type);
+        const Rect rail = row.ControlBox(hit->rect);
         const Rect track = Track(rail);
-        if (row.type == FMP_SLIDER && mouse.x >= track.x - 10 && (!row.paired || mouse.y >= rail.y - 2)) {
+        if (row.type == FMP_SLIDER && mouse.x >= track.x - 10 && mouse.x <= track.x + track.w + 10 &&
+            mouse.y >= rail.y - 2 && mouse.y <= rail.y + rail.h + 2) {
             drag_ = index;
             sliderTrack_ = track;
             dragValue_ = SliderValue(rows_[index], mouse.x);

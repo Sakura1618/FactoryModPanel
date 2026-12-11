@@ -2,6 +2,7 @@
 #include "FactoryPanelWidget.h"
 #include "AkAudioEvent.h"
 #include "Configuration/ConfigManager.h"
+#include "Engine/Console.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -45,10 +46,10 @@ AFGPlayerController* LocalPlayer() {
     return game ? Cast<AFGPlayerController>(game->GetFirstLocalPlayerController()) : nullptr;
 }
 
-bool CanOpen(AFGPlayerController* player) {
+bool AllowsGameplayInput(AFGPlayerController* player) {
     if (!player || !player->GetPawn() || player->ShouldShowMouseCursor() ||
         player->IsPauseMenuOpen() || player->IsPlayingIntroSequence() ||
-        UFGBlueprintFunctionLibrary::HasActivePopup(player) || Panel.IsBlocked()) return false;
+        UFGBlueprintFunctionLibrary::HasActivePopup(player)) return false;
     const auto* photo = UFGPhotoModeComponent::GetUFGPhotoModeComponent(player);
     if (photo && photo->GetIsPhotoModeOn()) return false;
     const auto* hud = Cast<AFGHUD>(player->GetHUD());
@@ -113,7 +114,7 @@ FmpResult OpenPage(const char* mod, const char* id) {
     if (status != FMP_OK) return status;
     if (OpenWidget.IsValid()) return Panel.Select(mod, id);
     AFGPlayerController* player = LocalPlayer();
-    if (!CanOpen(player)) return FMP_NOT_AVAILABLE;
+    if (Panel.IsBlocked() || !AllowsGameplayInput(player)) return FMP_NOT_AVAILABLE;
     Panel.SetLanguage(*FInternationalization::Get().GetCurrentLanguage()->GetName());
     UpdatePages(player->GetGameInstance());
     const auto selected = Panel.Select(mod, id);
@@ -138,9 +139,46 @@ FmpResult SetBlocked(const char* mod, int32_t blocked) {
     return result;
 }
 
-const FmpApi ApiV1{FMP_API_V1_SIZE, FMP_API_V1, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, nullptr};
-const FmpApi ApiV2{sizeof(FmpApi), FMP_API_V2, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, SetBlocked};
-const FmpApi ApiV3{sizeof(FmpApi), FMP_API_V3, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, SetBlocked};
+bool EditingNativeText(const FSlateApplication& app) {
+    for (auto widget = app.GetKeyboardFocusedWidget(); widget; widget = widget->GetParentWidget()) {
+        const FName type = widget->GetType();
+        if (type == TEXT("SEditableText") || type == TEXT("SMultiLineEditableText") || type == TEXT("SInputKeySelector")) return true;
+    }
+    return false;
+}
+
+bool ViewportOwnsInput() {
+    auto* viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
+    return viewport && viewport->Viewport && (viewport->Viewport->HasFocus() || viewport->Viewport->HasMouseCapture()) &&
+           !(viewport->ViewportConsole && viewport->ViewportConsole->ConsoleActive()) && !EditingNativeText(FSlateApplication::Get());
+}
+
+int32_t CanUseShortcut(uint32_t chord) {
+    return Available() == FMP_OK && !OpenWidget.IsValid() && chord != Panel.OpenShortcut() &&
+           ViewportOwnsInput() && !FSlateApplication::Get().AnyMenusVisible() && AllowsGameplayInput(LocalPlayer());
+}
+
+const FmpApi ApiV1{FMP_API_V1_SIZE, FMP_API_V1, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, nullptr, nullptr};
+const FmpApi ApiV2{FMP_API_V3_SIZE, FMP_API_V2, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, SetBlocked, nullptr};
+const FmpApi ApiV3{FMP_API_V3_SIZE, FMP_API_V3, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, SetBlocked, nullptr};
+const FmpApi ApiV4{sizeof(FmpApi), FMP_API_V4, Register, Unregister, Refresh, OpenPage, ClosePanel, IsOpen, Language, SetBlocked, CanUseShortcut};
+
+uint32_t KeyboardChord(const FKeyEvent& event) {
+    const FKey key = event.GetKey();
+    if (key.IsModifierKey() || key.IsGamepadKey() || key.IsMouseButton()) return 0;
+    uint32_t code = event.GetKeyCode();
+    if (!code) {
+        const uint32 *vk = nullptr, *character = nullptr;
+        FInputKeyManager::Get().GetCodesFromKey(key, vk, character);
+        if (vk) code = *vk;
+        else if (key == EKeys::Tilde) code = 0xc0;
+        else if (character && FChar::IsAlnum(static_cast<TCHAR>(*character)))
+            code = FChar::ToUpper(static_cast<TCHAR>(*character));
+    }
+    if (!code || code > 255) return 0;
+    return code | (event.IsControlDown() ? FMP_KEY_CTRL : 0) | (event.IsAltDown() ? FMP_KEY_ALT : 0) |
+           (event.IsShiftDown() ? FMP_KEY_SHIFT : 0) | (event.IsCommandDown() ? FMP_KEY_WIN : 0);
+}
 
 // Only the panel shortcut is global. All other input is routed by Slate to the focused widget.
 class FPanelShortcut final : public IInputProcessor {
@@ -148,19 +186,22 @@ class FPanelShortcut final : public IInputProcessor {
 public:
     void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
     bool HandleKeyDownEvent(FSlateApplication& app, const FKeyEvent& event) override {
-        static const FKey Keys[] = {EKeys::Tilde, EKeys::F6, EKeys::F7, EKeys::F9, EKeys::F10};
-        const auto shortcut = Panel.OpenShortcut();
-        if (event.GetKey() != Keys[static_cast<int>(shortcut)] ||
-            (shortcut == Fmp::Shortcut::AltGrave && !event.IsAltDown())) return false;
-        if (event.IsRepeat()) return HeldKey == event.GetKey();
+        const FKey key = event.GetKey();
+        if (event.IsRepeat()) return HeldKey == key || Panel.IsCapturingKey();
+        if (OpenWidget.IsValid() && Panel.IsCapturingKey()) {
+            if (key == EKeys::Escape) Panel.Key(Fmp::PanelKey::Back);
+            else if (!Panel.CaptureKey(KeyboardChord(event))) return true;
+            HeldKey = key;
+            return true;
+        }
+        if (KeyboardChord(event) != Panel.OpenShortcut()) return false;
         if (app.AnyMenusVisible()) return false;
         if (OpenWidget.IsValid()) {
-            if (UFGBlueprintFunctionLibrary::HasActivePopup(OpenWidget->GetOwningPlayer())) return false;
+            if (Panel.IsEditing() || Panel.HasOpenChoice() || EditingNativeText(app) ||
+                UFGBlueprintFunctionLibrary::HasActivePopup(OpenWidget->GetOwningPlayer())) return false;
             Fmp::Runtime::Close();
         } else {
-            auto* viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
-            if (!viewport || !viewport->Viewport || (!viewport->Viewport->HasFocus() && !viewport->Viewport->HasMouseCapture()) ||
-                OpenPage(nullptr, nullptr) != FMP_OK) return false;
+            if (!ViewportOwnsInput() || OpenPage(nullptr, nullptr) != FMP_OK) return false;
         }
         HeldKey = event.GetKey();
         PlaySound(Fmp::Sound::Move);
@@ -192,7 +233,7 @@ public:
         Shortcut = MakeShared<FPanelShortcut>();
         FSlateApplication::Get().RegisterInputPreProcessor(Shortcut);
         Ready = true;
-        Note(TEXT("FactoryModPanel ready. API versions 1, 2 and 3."));
+        Note(TEXT("FactoryModPanel ready. API versions 1 through 4."));
     }
     void ShutdownModule() override {
         Ready = false;
@@ -232,6 +273,7 @@ extern "C" FACTORYMODPANEL_API const FmpApi* FactoryModPanel_GetApi(uint32_t ver
         case FMP_API_V1: return &ApiV1;
         case FMP_API_V2: return &ApiV2;
         case FMP_API_V3: return &ApiV3;
+        case FMP_API_V4: return &ApiV4;
         default: return nullptr;
     }
 }

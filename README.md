@@ -20,6 +20,7 @@ The optional example adds two pages that demonstrate the panel’s controls and 
 
 ## Using the controls
 
+- In **Panel settings → Panel shortcut**, click the binding or focus it and press **Enter**. Press a key or chord such as **Ctrl + Shift + K** to save it. **Esc** cancels capture. The footer shows your binding, including after a restart.
 - Click a segment to select it, or use **− / +** to change a number by one step. Sliders preview as you drag and apply on release.
 - On panel-built pages, **Tab / Shift+Tab** moves focus, **Enter** activates or submits, and **← / →** adjusts a focused slider, stepper or segmented selector. **Esc** cancels an edit, dismisses a dropdown, goes back from settings, or closes the panel.
 - **Background transparency** ranges from **0%** (solid) to **100%** (clear). Text and controls stay legible. **Dim the world** controls the scene behind the panel independently. Both settings are saved on this computer.
@@ -29,6 +30,8 @@ The optional example adds two pages that demonstrate the panel’s controls and 
 Open **Mod configurations → Smart!** to edit its conveyor settings. The panel embeds SML’s own editor for each mod’s standard default configuration, including the original controls, nested sections, reset actions and editing restrictions. Changes go to the same live settings and save mechanism as **Mods → Smart!**. Mods that provide this standard configuration appear automatically. [SML configuration system](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
 
 The standard editor uses the game’s language and the translations supplied by the mod. The panel’s own language can be set independently.
+
+In 0.2.0, standard configuration pages, custom controls and panel settings share a centered 840 × 640 layout that scales with the viewport. Factory Tick Warp 0.5.4 uses the panel’s key recorder for its own shortcut. [Layout notes (Chinese)](docs/UI设计参考.md)
 
 ## Language
 
@@ -43,7 +46,7 @@ The panel reads UTF-8 `key=value` files from `Localization/`. For a new translat
 Add `"FactoryModPanel"` to `PrivateDependencyModuleNames` in your client module’s `.Build.cs`, and declare the plugin dependency in your `.uplugin`.
 
 ```json
-{ "Name": "FactoryModPanel", "SemVersion": "^0.1.9", "Enabled": true }
+{ "Name": "FactoryModPanel", "SemVersion": ">=0.2.0", "Enabled": true }
 ```
 
 Include `FactoryModPanelClient.h` and call `FmpClient::Find()` on the game thread after the panel has initialized. UBT links the public C entry point for the current build target. Register an `FmpPage` with stable mod and page IDs. Its build callback adds rows through `FmpWriter`, and its event callback receives changes. The example registers two pages and unregisters them on shutdown. [Example module](example/Source/FactoryModPanelExample/Private/Module.cpp) · [API header](Source/FactoryModPanel/Public/FactoryModPanel.h)
@@ -55,6 +58,9 @@ Include `FactoryModPanelClient.h` and call `FmpClient::Find()` on the game threa
 | `refresh_page` | Rebuild a page when its state changes outside the panel. |
 | `FmpWriter.language`, `language()` | Read the effective language code for localized page content. |
 | `set_blocked` (v2) | Suspend and close the panel while your mod’s full-screen UI has control. Release the block with the same mod ID. |
+| `Form::Keybind`, `can_use_shortcut` (v4) | Record a key or chord. Mods that poll keys can check whether gameplay accepts the chord on the primary key’s down edge. |
+
+`form.Keybind("shortcut", L"Shortcut", chord)` returns the new binding in the `FMP_KEYBIND` event’s `value`. Combine a Windows virtual key in the low byte with `FMP_KEY_CTRL`, `FMP_KEY_ALT`, `FMP_KEY_SHIFT` and `FMP_KEY_WIN`. Store the value in your mod or use `FmpKeys::Format/Parse` for readable config. Fall back to a preset list if an older panel declines the row.
 
 The panel copies page registration data and row text. Keep callback functions and `user_data` valid until you unregister the page. Writer and event pointers are valid for the duration of their callbacks. Standard controls include sections, text, toggles, buttons, stepped sliders and dropdowns. API v2 adds text inputs and progress indicators. Sliders commit on release, and text inputs deliver the submitted value through `FmpEvent.text`.
 
@@ -83,7 +89,7 @@ pwsh -File .\build.ps1 -Project 'D:\Modding\Starter\FactoryGame.uproject' -WithE
 
 The script builds the `FactoryEditor` target and invokes Alpakit’s `PackagePlugin -merge` for Windows. If the custom engine is installed in a portable directory, pass `-EngineRoot`. The panel uses the game’s interaction widget stack, Slate input and drawing, and SML’s configuration editor. [Release targets and packaging](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/ReleaseMod.html)
 
-Find the SMR package at `dist/0.1.9/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
+Find the SMR package at `dist/0.2.0/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
 
 To check the controls offline, run `tools\preview\build.cmd`, then `tools\preview\preview.exe --check`. To render a scenario, run `tools\preview\preview.exe <output directory> [scenario filter]`. In game, search the normal game log for `LogFactoryModPanel`; use `-FactoryModPanelConfig="<path>"` to test a separate settings file.
 

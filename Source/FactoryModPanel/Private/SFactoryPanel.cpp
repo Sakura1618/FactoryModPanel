@@ -59,7 +59,8 @@ struct Painter {
 };
 }
 
-void SFactoryPanel::Construct(const FArguments&) {
+void SFactoryPanel::Construct(const FArguments& args) {
+    PanelFont = args._Font;
     SetCanTick(false);
     ForceVolatile(true);
     ChildSlot [
@@ -84,15 +85,16 @@ int32 SFactoryPanel::OnPaint(const FPaintArgs& args, const FGeometry& geometry, 
                             FSlateWindowElementList& elements, int32 layer, const FWidgetStyle& style, bool enabled) const {
     const auto& app = FSlateApplication::Get();
     const auto metrics = app.GetRenderer()->GetFontMeasureService();
-    const auto font = FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 16);
-    const auto reference = metrics->Measure(TEXT("Ag"), font);
-    Painter painter{geometry, elements, layer, FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")), font, *metrics,
-                    16.0f / FMath::Max(1.0f, static_cast<float>(reference.Y))};
-    const Fmp::Canvas canvas{&painter, Painter::Rect, Painter::Line, Painter::Text, Painter::Measure};
+    const auto reference = metrics->Measure(TEXT("Ag"), PanelFont);
+    Painter painter{geometry, elements, layer, FCoreStyle::Get().GetBrush(TEXT("WhiteBrush")), PanelFont, *metrics,
+                    20.0f / FMath::Max(1.0f, static_cast<float>(reference.Y))};
+    const Fmp::Canvas canvas{&painter, Painter::Rect, Painter::Line, Painter::Text, Painter::Measure,
+                            [](void* state) { ++static_cast<Painter*>(state)->layer; },
+                            geometry.GetAccumulatedLayoutTransform().GetScale()};
     const auto size = geometry.GetLocalSize();
     Fmp::Runtime::Model().Draw(canvas, static_cast<float>(size.X), static_cast<float>(size.Y),
                                 Position(geometry, app.GetCursorPos()));
-    return SCompoundWidget::OnPaint(args, geometry, clip, elements, layer + 1, style, enabled);
+    return SCompoundWidget::OnPaint(args, geometry, clip, elements, painter.layer + 1, style, enabled);
 }
 
 FReply SFactoryPanel::OnMouseButtonDown(const FGeometry& geometry, const FPointerEvent& event) {
@@ -145,7 +147,10 @@ FReply SFactoryPanel::OnKeyDown(const FGeometry&, const FKeyEvent& event) {
         else if (key == EKeys::Right) panel.EditInput(TextKey::Right);
         else if (event.IsControlDown() && key == EKeys::A) panel.EditInput(TextKey::SelectAll);
         else if (event.IsControlDown() && key == EKeys::V && !event.IsRepeat()) panel.EditInput(TextKey::Paste);
-    } else if (key == EKeys::Tab) panel.Key(event.IsShiftDown() ? PanelKey::Previous : PanelKey::Next);
+    } else if (key == EKeys::Tab) {
+        panel.Key(event.IsShiftDown() ? PanelKey::Previous : PanelKey::Next);
+        if (panel.FocusOnEditor()) return FReply::Handled().SetNavigation(EUINavigation::Next, ENavigationGenesis::Keyboard);
+    }
     else if (key == EKeys::Left) panel.Key(PanelKey::Left);
     else if (key == EKeys::Right) panel.Key(PanelKey::Right);
     else if (key == EKeys::Up) panel.Key(PanelKey::Up);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FactoryModPanel.h"
+#include "FactoryModPanelKeys.h"
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,10 +32,11 @@ struct Canvas {
     void (*line)(void*, Point, Point, uint32_t rgb, float thickness);
     void (*text)(void*, Point, std::wstring_view, float size, uint32_t rgb);
     Point (*measure)(void*, std::wstring_view, float size);
+    void (*nextLayer)(void*){};
+    float pixelsPerUnit = 1;
 };
 inline constexpr uint32_t PanelBodyColor = 0x262320;
 
-enum class Shortcut { AltGrave, F6, F7, F9, F10 };
 enum class TextKey { Left, Right, Home, End, EraseBefore, EraseAfter, SelectAll, Paste };
 enum class PanelKey { Next, Previous, Activate, Left, Right, Up, Down, Back };
 enum class Sound { Move, SwitchOn, SwitchOff };
@@ -48,7 +50,10 @@ public:
     bool Dimmed() const { return dim_; }
     bool HighContrast() const { return highContrast_; }
     bool IsBuilding() const { return building_; }
-    Shortcut OpenShortcut() const { return shortcut_; }
+    uint32_t OpenShortcut() const { return shortcut_; }
+    bool IsCapturingKey() const { return capture_ >= 0; }
+    bool HasOpenChoice() const { return picker_ >= 0; }
+    bool CaptureKey(uint32_t chord);
 
     FmpResult Register(const FmpPage* page);
     FmpResult Unregister(const char* mod, const char* id);
@@ -67,6 +72,7 @@ public:
     void SetStandardPages(const std::vector<std::pair<std::string, std::wstring>>& mods);
     std::string_view StandardMod() const;
     Rect EditorBounds() const;
+    bool FocusOnEditor() const;
     float BackgroundAlpha() const;
     void SetEditorFailed(bool failed) { editorFailed_ = failed; }
     void Wheel(Point mouse, int direction);
@@ -98,8 +104,12 @@ private:
         std::vector<Button> buttons;
         uint32_t textLimit{}, inputFlags{};
         bool disabled{};
-        bool paired{}, pairStart{};
-        float Height() const;
+        bool declaredPair{}, paired{}, pairStart{};
+        std::vector<std::wstring> labelLines, detailLines;
+        float height{}, primaryHeight{}, fieldX{}, fieldWidth{}, labelX{}, labelWidth{}, valueX{}, hitWidth{};
+        bool inlineValue{}, stacked{};
+        void Measure(const Canvas& canvas, float width);
+        Rect ControlBox(Rect box) const;
         bool Actionable() const;
     };
     struct NavItem {
@@ -107,7 +117,7 @@ private:
         std::string group;
         int page;  // -1 for a category.
     };
-    enum class Target { Close, Settings, Nav, Row, Button, Step, Segment, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
+    enum class Target { Close, Settings, Nav, Editor, Row, Button, Step, Segment, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
     struct Hit { Rect rect; Target target; int index; size_t button{}; };
     struct Focus {
         Target target;
@@ -168,6 +178,7 @@ private:
     std::vector<Page> pages_;
     std::vector<NavItem> nav_;
     std::vector<Row> rows_;
+    std::vector<std::wstring> pageDescription_;
     std::unordered_set<std::string> folded_, blockers_;
     std::vector<Hit> hits_;
     std::optional<Point> lastPointer_;
@@ -176,15 +187,17 @@ private:
     bool keyboardFocus_{};
     void (*playSound_)(Sound){};
     Rect frame_{}, navArea_{}, bodyArea_{}, sliderTrack_{};
-    float scale_ = 1.0f;
+    float scale_ = 1.0f, panelWidth_{};
+    float measuredWidth_{}, measuredScale_{}, rowsHeight_{};
     int current_ = -1, navFirst_ = 0, rowFirst_ = 0;
     int returnPage_ = -1, returnRow_ = 0, returnNav_ = 0;
-    int picker_ = -1, optionFirst_ = 0, optionCursor_ = 0, drag_ = -1;
-    int edit_ = -1;
+    int picker_ = -1, optionFirst_ = 0, optionCursor_ = 0, visibleOptions_ = 0, drag_ = -1;
+    int edit_ = -1, capture_ = -1;
     size_t caret_{};
     bool selection_ = false;
     std::wstring edited_;
-    Shortcut shortcut_ = Shortcut::AltGrave;
+    uint32_t shortcut_ = FmpKeys::DefaultPanel;
+    std::wstring shortcutLabel_ = FmpKeys::Format(FmpKeys::DefaultPanel);
     int transparency_ = 0;
     double dragValue_{};
     bool navDirty_ = true, dirty_ = true, building_ = false;

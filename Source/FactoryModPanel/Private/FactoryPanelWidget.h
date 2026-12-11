@@ -5,6 +5,7 @@
 
 class SFactoryPanel;
 class SScrollBox;
+class UFont;
 
 UCLASS()
 class UFactoryPanelWidget final : public UFGInteractWidget {
@@ -26,7 +27,10 @@ private:
     TSharedPtr<SFactoryPanel> Surface;
     TSharedPtr<SScrollBox> Scroll;
     UPROPERTY(Transient)
+    TObjectPtr<UFont> PanelFont;
+    UPROPERTY(Transient)
     TObjectPtr<UUserWidget> Editor;
     FString ShownMod;
+    FVector2D LastEditorSize{-1, -1};
     TMap<FString, float> ScrollOffsets;
 };

@@ -1,6 +1,29 @@
 # Changelog
 
-This log includes local development builds of Factory Mod Panel.
+## 0.2.0
+
+- Open the panel with the default **Alt + grave accent**, or record a single key or modifier chord in **Panel settings**. Existing bindings carry over.
+- Switch between mod pages, native SML configurations and panel settings in the same centered 840 × 640 layout. Controls sit beside their captions, long checkbox labels wrap, and long pages scroll inside the window.
+- Keep all four sidebar selection edges visible at fractional scales. Dropdowns have an opaque background even at maximum panel transparency.
+- API v4 adds keyboard binding rows and a gameplay input check. Existing v1–v3 integrations remain supported. The optional example is version 0.1.4.
+
+The following UI builds were local previews of 0.2.0.
+
+## 0.1.9+ui.3
+
+- Keep native configuration, mod and settings pages in the same centered frame. Draw a continuous sidebar selection border and place choice menus on an opaque layer above page text.
+- Record a keyboard shortcut directly in panel settings. API v4 exposes the same key recorder and a gameplay input check to contributing mods. Existing shortcuts carry over.
+
+## 0.1.9+ui.2
+
+- Keep the window centered at a shared height of 640 layout units on every page. Short forms start at the top, and long forms scroll inside the same frame.
+- Let long SML checkbox captions use the space recovered from the value column and wrap before they reach the checkbox. This fixes the overlapping inventory option on the AutoSort page.
+
+## 0.1.9+ui.1
+
+- Fit the window to its page. Navigation and the current page share one title bar. Keep checkboxes, values and actions next to their captions. Neighboring switches share a line where space permits, and longer descriptions wrap.
+- Use the game's multilingual description font, square controls and orange selection. Fit standard SML checkbox rows to their captions while keeping their native controls and reset actions. The editor can use the full content column and scroll to the focused field.
+- Use build metadata for this local revision so clients with an exact 0.1.9 dependency, including FactoryTickWarp 0.5.2, can load it.
 
 ## 0.1.9
 
