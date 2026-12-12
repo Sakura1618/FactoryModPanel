@@ -4,6 +4,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SBox;
+class SEditableText;
 
 // Slate owns painting, focus, mouse capture and delivery to the embedded SML editor.
 class SFactoryPanel final : public SCompoundWidget {
@@ -14,6 +15,8 @@ public:
 
     void Construct(const FArguments& Args);
     void SetEditor(TSharedRef<SWidget> Content);
+    void SyncSearch();
+    void FocusSearch();
     bool SupportsKeyboardFocus() const override { return true; }
     int32 OnPaint(const FPaintArgs&, const FGeometry&, const FSlateRect&, FSlateWindowElementList&,
                   int32, const FWidgetStyle&, bool) const override;
@@ -27,6 +30,8 @@ public:
 
 private:
     FSlateFontInfo PanelFont;
-    TSharedPtr<SBox> EditorBox;
+    TSharedPtr<SBox> EditorBox, SearchBox;
+    TSharedPtr<SEditableText> SearchField;
+    bool SearchShown = false;
     float WheelRemainder = 0;
 };

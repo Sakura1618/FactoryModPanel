@@ -6,6 +6,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SConstraintCanvas.h"
 
 namespace {
@@ -72,7 +73,63 @@ void SFactoryPanel::Construct(const FArguments& args) {
               return FMargin(r.x, r.y, r.w, r.h);
           })
           [ SAssignNew(EditorBox, SBox).Visibility(EVisibility::Collapsed) ]
+        + SConstraintCanvas::Slot()
+          .Anchors(FAnchors(0, 0)).Alignment(FVector2D::ZeroVector)
+          .Offset_Lambda([] {
+              const auto r = Fmp::Runtime::Model().SearchBounds();
+              return FMargin(r.x, r.y, r.w, r.h);
+          })
+          [
+              SAssignNew(SearchBox, SBox).Visibility(EVisibility::Collapsed).VAlign(VAlign_Center)
+              [
+                  SAssignNew(SearchField, SEditableText)
+                  .Font_Lambda([baseFont = PanelFont] {
+                      auto font = baseFont;
+                      font.Size = FMath::Max(1.f, Fmp::Runtime::Model().SearchBounds().h * .36f);
+                      return font;
+                  })
+                  .ColorAndOpacity(FLinearColor::White)
+                  .HintText_Lambda([] { return FText::FromString(Fmp::Runtime::Model().SearchHint()); })
+                  .OnTextChanged_Lambda([](const FText& text) { Fmp::Runtime::Model().SetQuery(*text.ToString()); })
+                  .OnKeyDownHandler_Lambda([](const FGeometry&, const FKeyEvent& event) {
+                      auto& panel = Fmp::Runtime::Model();
+                      const auto key = event.GetKey();
+                      using Fmp::PanelKey;
+                      if (key == EKeys::Up || key == EKeys::Down)
+                          panel.Key(key == EKeys::Up ? PanelKey::Up : PanelKey::Down);
+                      else if (key == EKeys::Escape || key == EKeys::Enter) {
+                          if (!event.IsRepeat()) panel.Key(key == EKeys::Escape ? PanelKey::Back : PanelKey::Activate);
+                      } else return FReply::Unhandled();
+                      return FReply::Handled();
+                  })
+              ]
+          ]
     ];
+    // The default Slate selection tint can be blue even over a neutral field.
+    auto textStyle = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>(TEXT("NormalText"));
+    textStyle.HighlightShape = *FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+    textStyle.SetSelectedBackgroundColor(Ink(0x994e13)).SetHighlightColor(Ink(0xe59344));
+    SearchField->SetTextBlockStyle(&textStyle);
+}
+
+void SFactoryPanel::FocusSearch() {
+    if (!SearchShown) return; // SyncSearch will focus the field on its first visible tick.
+    FSlateApplication::Get().SetKeyboardFocus(SearchField, EFocusCause::SetDirectly);
+    SearchField->SelectAllText();
+}
+
+void SFactoryPanel::SyncSearch() {
+    const auto& model = Fmp::Runtime::Model();
+    if (SearchShown == model.Searching()) return;
+    SearchShown = model.Searching();
+    SearchBox->SetVisibility(SearchShown ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
+    auto& app = FSlateApplication::Get();
+    if (SearchShown) {
+        SearchField->SetText(FText::FromString(model.Query().c_str()));
+        app.SetKeyboardFocus(SearchField, EFocusCause::SetDirectly);
+    } else if (SearchField->HasKeyboardFocus() || !app.GetKeyboardFocusedWidget()) {
+        app.SetKeyboardFocus(AsShared(), EFocusCause::SetDirectly);
+    }
 }
 
 void SFactoryPanel::SetEditor(TSharedRef<SWidget> content) {
@@ -103,6 +160,8 @@ FReply SFactoryPanel::OnMouseButtonDown(const FGeometry& geometry, const FPointe
         Fmp::Runtime::Close();
         return FReply::Handled();
     }
+    if (SearchShown && Fmp::Runtime::Model().Searching())
+        return FReply::Handled().SetUserFocus(SearchField.ToSharedRef(), EFocusCause::Mouse);
     return FReply::Handled().SetUserFocus(AsShared(), EFocusCause::Mouse).CaptureMouse(AsShared());
 }
 FReply SFactoryPanel::OnMouseButtonDoubleClick(const FGeometry& geometry, const FPointerEvent& event) {
@@ -145,8 +204,6 @@ FReply SFactoryPanel::OnKeyDown(const FGeometry&, const FKeyEvent& event) {
         else if (key == EKeys::End) panel.EditInput(TextKey::End);
         else if (key == EKeys::Left) panel.EditInput(TextKey::Left);
         else if (key == EKeys::Right) panel.EditInput(TextKey::Right);
-        else if (event.IsControlDown() && key == EKeys::A) panel.EditInput(TextKey::SelectAll);
-        else if (event.IsControlDown() && key == EKeys::V && !event.IsRepeat()) panel.EditInput(TextKey::Paste);
     } else if (key == EKeys::Tab) {
         panel.Key(event.IsShiftDown() ? PanelKey::Previous : PanelKey::Next);
         if (panel.FocusOnEditor()) return FReply::Handled().SetNavigation(EUINavigation::Next, ENavigationGenesis::Keyboard);

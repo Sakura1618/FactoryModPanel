@@ -2,6 +2,10 @@
 #include "FactoryPanelWidget.h"
 #include "AkAudioEvent.h"
 #include "Configuration/ConfigManager.h"
+#include "Configuration/Properties/ConfigPropertyBool.h"
+#include "Configuration/Properties/ConfigPropertyFloat.h"
+#include "Configuration/Properties/ConfigPropertyInteger.h"
+#include "Configuration/Properties/ConfigPropertyString.h"
 #include "Engine/Console.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -55,6 +59,57 @@ bool AllowsGameplayInput(AFGPlayerController* player) {
     const auto* hud = Cast<AFGHUD>(player->GetHUD());
     auto* ui = hud ? hud->GetGameUI() : nullptr;
     return ui && !hud->GetPartialPumpiMode() && !ui->HasActiveInteractWidget();
+}
+
+void CollectSettings(UConfigPropertySection* section, const std::string& mod, const FString& path,
+                     const FString& terms, int depth, std::vector<Fmp::NativeSetting>& out) {
+    if (!IsValid(section) || section->bHidden || depth > 24) return;
+    for (const auto& pair : section->SectionProperties) {
+        auto* property = pair.Value.Get();
+        if (!IsValid(property) || property->bHidden) continue;
+        const FString label = property->DisplayName.IsEmpty() ? pair.Key : property->DisplayName.ToString();
+        const FString keys = terms + TEXT(" ") + pair.Key + TEXT(" ") + label;
+        // Hash only the length-delimited schema path. Translations and setting values never enter the key.
+        const FString id = path + FString::FromInt(pair.Key.Len()) + TEXT("/") + pair.Key;
+        if (auto* child = Cast<UConfigPropertySection>(property)) {
+            CollectSettings(child, mod, id, keys, depth + 1, out);
+            continue;
+        }
+        // The base and arbitrary custom property types need not implement default comparison.
+        const bool comparable = property->IsA<UConfigPropertyBool>() || property->IsA<UConfigPropertyInteger>() ||
+            property->IsA<UConfigPropertyFloat>() || property->IsA<UConfigPropertyString>();
+        const FString stable = FGuid::NewDeterministicGuid(id).ToString(EGuidFormats::Digits);
+        Fmp::NativeSetting entry{mod, TCHAR_TO_UTF8(*stable), *label, *keys, comparable && !property->IsSetToDefaultValue()};
+        if (const auto* toggle = Cast<UConfigPropertyBool>(property)) {
+            entry.boolean = true;
+            entry.before = toggle->DefaultValue ? L"1" : L"0";
+            entry.now = toggle->Value ? L"1" : L"0";
+        } else if (const auto* number = Cast<UConfigPropertyInteger>(property)) {
+            entry.before = *FString::FromInt(number->DefaultValue);
+            entry.now = *FString::FromInt(number->Value);
+        } else if (const auto* real = Cast<UConfigPropertyFloat>(property)) {
+            entry.before = *FString::SanitizeFloat(real->DefaultValue, 0);
+            entry.now = *FString::SanitizeFloat(real->Value, 0);
+        }
+        // Never project string values (which may be credentials) onto the workbench or into search.
+        out.push_back(std::move(entry));
+    }
+}
+
+std::vector<Fmp::NativeSetting> ReadNativeSettings() {
+    std::vector<Fmp::NativeSetting> result;
+    auto* pc = LocalPlayer();
+    auto* game = pc ? pc->GetGameInstance() : nullptr;
+    auto* configs = game ? game->GetSubsystem<UConfigManager>() : nullptr;
+    auto* mods = game ? game->GetSubsystem<UModLoadingLibrary>() : nullptr;
+    if (configs && mods) {
+        for (const auto& mod : mods->GetLoadedMods()) {
+            FConfigId id;
+            id.ModReference = mod.Name;
+            CollectSettings(configs->GetConfigurationRootSection(id), TCHAR_TO_UTF8(*mod.Name), {}, {}, 0, result);
+        }
+    }
+    return result;
 }
 
 void UpdatePages(UGameInstance* game) {
@@ -180,37 +235,78 @@ uint32_t KeyboardChord(const FKeyEvent& event) {
            (event.IsShiftDown() ? FMP_KEY_SHIFT : 0) | (event.IsCommandDown() ? FMP_KEY_WIN : 0);
 }
 
-// Only the panel shortcut is global. All other input is routed by Slate to the focused widget.
+// Panel commands must run before the game's key-state tracker, even when focus
+// is moving from the viewport to a Slate editor. Other widgets retain normal routing.
 class FPanelShortcut final : public IInputProcessor {
-    FKey HeldKey;
+    TSet<FKey> Consumed;
+
+    bool Consume(FKey key) {
+        Consumed.Add(key);
+        return true;
+    }
+
+    static bool TopPanel(const FSlateApplication& app, UFactoryPanelWidget* widget) {
+        auto* player = Cast<AFGPlayerController>(widget->GetOwningPlayer());
+        auto* ui = player ? player->GetGameUI() : nullptr;
+        auto* viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
+        if (!ui || app.AnyMenusVisible() || player->IsPauseMenuOpen() ||
+            (viewport && viewport->ViewportConsole && viewport->ViewportConsole->ConsoleActive()) ||
+            UFGBlueprintFunctionLibrary::HasActivePopup(player)) return false;
+        const auto stack = ui->GetInteractWidgetStack();
+        return !stack.IsEmpty() && stack.Last() == widget;
+    }
+
 public:
     void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
     bool HandleKeyDownEvent(FSlateApplication& app, const FKeyEvent& event) override {
         const FKey key = event.GetKey();
-        if (event.IsRepeat()) return HeldKey == key || Panel.IsCapturingKey();
-        if (OpenWidget.IsValid() && Panel.IsCapturingKey()) {
-            if (key == EKeys::Escape) Panel.Key(Fmp::PanelKey::Back);
-            else if (!Panel.CaptureKey(KeyboardChord(event))) return true;
-            HeldKey = key;
-            return true;
-        }
-        if (KeyboardChord(event) != Panel.OpenShortcut()) return false;
-        if (app.AnyMenusVisible()) return false;
-        if (OpenWidget.IsValid()) {
-            if (Panel.IsEditing() || Panel.HasOpenChoice() || EditingNativeText(app) ||
-                UFGBlueprintFunctionLibrary::HasActivePopup(OpenWidget->GetOwningPlayer())) return false;
-            Fmp::Runtime::Close();
+        // Keep repeats paired with the original press across Ctrl release, focus
+        // changes and closing the panel. A fresh press also recovers a lost key-up.
+        if (event.IsRepeat()) return Consumed.Contains(key);
+        Consumed.Remove(key);
+        if (key.IsGamepadKey() || key.IsMouseButton()) return false;
+
+        const auto chord = KeyboardChord(event);
+        if (auto* widget = OpenWidget.Get()) {
+            if (!TopPanel(app, widget)) return false;
+            if (Panel.IsCapturingKey()) {
+                if (key == EKeys::Escape) Panel.Key(Fmp::PanelKey::Back);
+                else Panel.CaptureKey(chord);
+                return Consume(key);
+            }
+            if (key == EKeys::LeftControl || key == EKeys::RightControl) return Consume(key);
+            const bool nativeText = !Panel.Searching() && EditingNativeText(app);
+            if (chord == Panel.OpenShortcut() && !Panel.IsEditing() && !Panel.Searching() &&
+                !Panel.HasOpenChoice() && !nativeText) {
+                Fmp::Runtime::Close();
+            } else {
+                if (!event.IsControlDown() || event.IsAltDown() || event.IsShiftDown() || event.IsCommandDown()) return false;
+                if (Panel.IsEditing() && (key == EKeys::A || key == EKeys::V)) {
+                    Panel.EditInput(key == EKeys::A ? Fmp::TextKey::SelectAll : Fmp::TextKey::Paste);
+                    return Consume(key);
+                }
+                if (key != EKeys::F && key != EKeys::P && key != EKeys::Home) return false;
+                // A native editor may use Ctrl+Home for caret navigation.
+                if (key == EKeys::Home && (nativeText || Panel.IsEditing())) return false;
+                if (!nativeText) {
+                    if (key == EKeys::F && Panel.Searching()) widget->FocusSearch();
+                    else Panel.Key(key == EKeys::F ? Fmp::PanelKey::Search :
+                                   key == EKeys::P ? Fmp::PanelKey::Pin : Fmp::PanelKey::Home);
+                }
+                return Consume(key);
+            }
         } else {
-            if (!ViewportOwnsInput() || OpenPage(nullptr, nullptr) != FMP_OK) return false;
+            if (chord != Panel.OpenShortcut() || app.AnyMenusVisible() || !ViewportOwnsInput() ||
+                OpenPage(nullptr, nullptr) != FMP_OK) return false;
+            Panel.OnShortcutOpen();
         }
-        HeldKey = event.GetKey();
         PlaySound(Fmp::Sound::Move);
-        return true;
+        return Consume(key);
     }
+
     bool HandleKeyUpEvent(FSlateApplication&, const FKeyEvent& event) override {
-        if (HeldKey != event.GetKey()) return false;
-        HeldKey = FKey();
-        return true;
+        // Never consume release of a modifier that was already down before opening.
+        return Consumed.Remove(event.GetKey()) != 0;
     }
 };
 
@@ -230,8 +326,12 @@ public:
         const FString locales = FPaths::ConvertRelativePathToFull(FPaths::Combine(plugin->GetBaseDir(), TEXT("Localization")));
         Panel.Configure(*FPaths::ConvertRelativePathToFull(config),
                         *FInternationalization::Get().GetCurrentLanguage()->GetName(), *locales, PlaySound);
+        Panel.SetNativeReader(ReadNativeSettings);
         Shortcut = MakeShared<FPanelShortcut>();
-        FSlateApplication::Get().RegisterInputPreProcessor(Shortcut);
+        FInputPreprocessorRegistrationKey order;
+        order.Type = EInputPreProcessorType::PreGame;
+        order.Priority = 0;
+        FSlateApplication::Get().RegisterInputPreProcessor(Shortcut, order);
         Ready = true;
         Note(TEXT("FactoryModPanel ready. API versions 1 through 4."));
     }

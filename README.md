@@ -1,45 +1,63 @@
 # Factory Mod Panel
 
-[简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
+[Install on Ficsit](https://ficsit.app/mod/FactoryModPanel) · [Releases](https://github.com/Sakura1618/FactoryModPanel/releases) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakura1618/FactoryModPanel/issues)
 
-Open a clean, customizable mod settings panel with one shortcut. Factory Mod Panel brings the standard configuration options from Satisfactory’s **Mods** menu into one place. Press **Alt** + `` ` `` in a save to open it.
+**Pin controls from different mods to one workbench.** Load a save and press <kbd>Alt</kbd> + <kbd>&#96;</kbd> (grave accent). Search for a setting, check its current value and bookmark it for next time.
 
-![Smart! conveyor and pipe settings in Factory Mod Panel](docs/screenshots/smart-settings-en.png)
+![Workbench with sampling controls, Factory Tick Warp presets and a shortcut to Smart!’s HUD](docs/screenshots/workbench-en.png)
 
-## Install and open
+*The example mod and Factory Tick Warp supply the controls shown here. Smart! supplies the HUD setting. These mods are optional.*
 
-**Build target** · Satisfactory **CL 523335**, Windows x64 on Steam and Epic, with **SML 3.12.1**. The release includes both storefront builds. In-game verification used Steam.
+## Try it in a minute
 
-1. Install SML with Satisfactory Mod Manager. For a local build, copy the contents of the release ZIP’s `Windows/` folder into `FactoryGame/Mods/FactoryModPanel/`. The descriptor should be at `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`. [Satisfactory Mod Manager](https://smm.ficsit.app/)
-2. Load a save and press **Alt** + `` ` ``. Select a mod page in the sidebar. **Mod configurations** lists loaded mods that expose a standard settings page through SML.
-3. Click the **gear at the bottom left** to change the shortcut, language, world dimming, hover contrast or panel background transparency. **Back to mods** returns to the page and scroll position you left.
+1. Install **Factory Mod Panel** in [Satisfactory Mod Manager](https://smm.ficsit.app/) and load a save. Press **Alt + grave accent**. If you already use a custom shortcut, it stays in effect.
+2. Press **Ctrl + F** and type part of a setting name. With Smart! installed, try `smart hud`. Use **↑ / ↓** to select a result and **Enter** to jump to its editor. Press **Ctrl + F** again to select the query.
+3. Click a bookmark or press **Ctrl + P** on a result. **Ctrl + Home** returns to the Workbench. To go there every time, open the bottom-left gear and enable **Open on workbench**.
 
-The optional example adds two pages that demonstrate the panel’s controls and events. Build with `-WithExample` and install the contents of its ZIP’s `Windows/` folder under `FactoryGame/Mods/FactoryModPanelExample/`.
+| Find a setting | See what changed |
+| --- | --- |
+| [![Five Smart! results for the query smart hud](docs/screenshots/search-en.png)](docs/screenshots/search-en.png) | [![Two settings with their default and current values](docs/screenshots/changes-en.png)](docs/screenshots/changes-en.png) |
+| Search mod names, controls, visible settings and property keys. Combine words in any order. | Select **Changed** to compare current settings with the defaults supplied by each mod. |
 
-![The separate Display and input screen with a background transparency slider and a Back to mods control](docs/screenshots/panel-settings-en.png)
+## What can I pin?
 
-## Using the controls
+- **Controls from integrated mods** work right on the Workbench. A switch, slider or button sends the same event to its original mod as it does on the source page. The title bar can also pin a whole page.
+- **Standard SML settings** open the original editor, including its reset controls and in-game restrictions. The panel scrolls to a matching caption and highlights it. For ambiguous captions or custom layouts, the footer shows what to look for.
+- **Up to 32 pins** are stored locally in `FactoryModPanel.ini`. A missing mod leaves an unavailable bookmark that can be removed or reused when the mod returns. The five most recent pages are kept for the current session.
 
-- In **Panel settings → Panel shortcut**, click the binding or focus it and press **Enter**. Press a key or chord such as **Ctrl + Shift + K** to save it. **Esc** cancels capture. The footer shows your binding, including after a restart.
-- Click a segment to select it, or use **− / +** to change a number by one step. Sliders preview as you drag and apply on release.
-- On panel-built pages, **Tab / Shift+Tab** moves focus, **Enter** activates or submits, and **← / →** adjusts a focused slider, stepper or segmented selector. **Esc** cancels an edit, dismisses a dropdown, goes back from settings, or closes the panel.
-- **Background transparency** ranges from **0%** (solid) to **100%** (clear). Text and controls stay legible. **Dim the world** controls the scene behind the panel independently. Both settings are saved on this computer.
+**Changed** compares visible Boolean, integer, float and string properties in standard SML default configurations. Numbers and switches show **default → current**. Some enums use a numeric index. String contents stay private. Array elements, custom property types and mods’ own private settings are outside this comparison.
 
-### Standard mod configurations
+![A search result highlighted inside Smart!’s original editor](docs/screenshots/smart-settings-en.png)
 
-Open **Mod configurations → Smart!** to edit its conveyor settings. The panel embeds SML’s own editor for each mod’s standard default configuration, including the original controls, nested sections, reset actions and editing restrictions. Changes go to the same live settings and save mechanism as **Mods → Smart!**. Mods that provide this standard configuration appear automatically. [SML configuration system](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
+## Controls and appearance
 
-The standard editor uses the game’s language and the translations supplied by the mod. The panel’s own language can be set independently.
+The action labels below the panel show which keys work on the current page. **0.3.1** handles panel shortcuts before gameplay, including held keys and releases. Searching with **Ctrl + F** no longer sends **F** to dismantle mode. Normal gameplay input resumes after closing the panel.
 
-In 0.2.0, standard configuration pages, custom controls and panel settings share a centered 840 × 640 layout that scales with the viewport. Factory Tick Warp 0.5.4 uses the panel’s key recorder for its own shortcut. [Layout notes (Chinese)](docs/UI设计参考.md)
+| Keys | Action |
+| --- | --- |
+| **Alt + grave accent** | Open or close the panel. Rebind this in **Panel settings → Panel shortcut**. |
+| **Ctrl + F** / **Ctrl + P** / **Ctrl + Home** | Search, toggle a bookmark, return to the Workbench. |
+| **Tab** / **Shift + Tab** | Focus the next or previous panel control. |
+| **Enter** / **← →** | Activate or submit, or adjust a focused slider, stepper or segment. |
+| **Esc** | Cancel recording or editing, dismiss a list, return from search or settings, or close the panel. |
 
-## Language
+Choose **Follow game** or one of 13 languages in the bottom-left gear. A new profile starts in English. The SML editor follows the game language and each mod’s translations. Some sidebar labels update when the supplying mod next loads.
 
-New profiles start in **English**. You can choose from 13 bundled languages or select **Follow game**. The built-in settings and localized page content update immediately. Mods that translate their sidebar labels when they register can update those labels after restarting the game.
+The centered frame keeps a consistent height across pages. **Panel scale** ranges from 85% to 125% within the viewport. **Background transparency** affects panel surfaces, while **Dim the world** controls the scene behind them. Both sliders apply on release.
 
-The panel reads UTF-8 `key=value` files from `Localization/`. For a new translation, copy `en.ini` to `<language-code>.ini`, set `language.name`, and translate the values. The panel discovers the file on the next launch. Its English text covers missing keys. The `[Panel] Language` value in `FactoryModPanel.ini` stores the language code or `system` for **Follow game**.
+![Panel settings with the shortcut recorder and scale slider](docs/screenshots/panel-settings-en.png)
+
+## Compatibility and manual installation
+
+**Satisfactory CL 523335 · SML 3.12.1 · Windows x64**. The package contains Steam and Epic Games Store modules. Gameplay checks used Steam. Install on the clients using the panel. The panel itself has no server requirement. Other mods keep their own requirements. [SML configuration system](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
+
+For manual installation, use [FactoryModPanel.zip](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanel.zip) from the release. Close the game, move the old plugin folder outside `Mods`, and place the **contents** of `Windows/` under `FactoryGame/Mods/FactoryModPanel/`. The descriptor should be at `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`. The [optional example](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanelExample.zip) goes in its own `FactoryModPanelExample/` folder.
+
+For a new translation, copy `Localization/en.ini` to `<language-code>.ini`, set `language.name`, and translate the values. Files use UTF-8 and one `key=value` per line. Missing entries fall back to English. The `[Panel] Language` setting stores the language code or `system` for **Follow game**.
 
 ## Add a page from your mod
+
+Search and the workbench can call page builders while the source page is off screen. A builder should read state and add controls. Keep writes and actions in event callbacks. A bookmark uses the mod, page, type and control ID. Button groups use the first button ID to identify the group. Masked inputs cannot be searched or pinned. Calling `refresh_page` also updates relevant workbench controls.
 
 ![The optional example’s Line monitoring page with paired controls, a numeric stepper and a report selector](docs/screenshots/example-page-en.png)
 
@@ -89,7 +107,7 @@ pwsh -File .\build.ps1 -Project 'D:\Modding\Starter\FactoryGame.uproject' -WithE
 
 The script builds the `FactoryEditor` target and invokes Alpakit’s `PackagePlugin -merge` for Windows. If the custom engine is installed in a portable directory, pass `-EngineRoot`. The panel uses the game’s interaction widget stack, Slate input and drawing, and SML’s configuration editor. [Release targets and packaging](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/ReleaseMod.html)
 
-Find the SMR package at `dist/0.2.0/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
+Find the SMR package at `dist/0.3.1/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
 
 To check the controls offline, run `tools\preview\build.cmd`, then `tools\preview\preview.exe --check`. To render a scenario, run `tools\preview\preview.exe <output directory> [scenario filter]`. In game, search the normal game log for `LogFactoryModPanel`; use `-FactoryModPanelConfig="<path>"` to test a separate settings file.
 

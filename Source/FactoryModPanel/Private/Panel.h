@@ -35,11 +35,20 @@ struct Canvas {
     void (*nextLayer)(void*){};
     float pixelsPerUnit = 1;
 };
-inline constexpr uint32_t PanelBodyColor = 0x262320;
+inline constexpr uint32_t PanelBodyColor = 0x202020;
 
 enum class TextKey { Left, Right, Home, End, EraseBefore, EraseAfter, SelectAll, Paste };
-enum class PanelKey { Next, Previous, Activate, Left, Right, Up, Down, Back };
+enum class PanelKey { Next, Previous, Activate, Left, Right, Up, Down, Back, Home, Search, Pin };
 enum class Sound { Move, SwitchOn, SwitchOff };
+
+// A read-only snapshot. The native SML editor retains ownership and editing permissions.
+struct NativeSetting {
+    std::string mod, key;
+    std::wstring caption, path;
+    bool changed{};
+    std::wstring before, now;
+    bool boolean{};
+};
 
 class Panel {
 public:
@@ -62,6 +71,7 @@ public:
     FmpResult Block(const char* mod, bool blocked);
     bool IsBlocked() const { return !blockers_.empty(); }
     void OnOpen();
+    void OnShortcutOpen() { if (openWorkbench_) SelectIndex(HomePage); }
     void OnClose();
     void Clear();
 
@@ -73,6 +83,14 @@ public:
     std::string_view StandardMod() const;
     Rect EditorBounds() const;
     bool FocusOnEditor() const;
+    void SetNativeReader(std::vector<NativeSetting> (*reader)()) { readNative_ = reader; }
+    std::wstring_view NativeTarget() const { return nativeTarget_; }
+    void NativeLocated(bool found) { nativeMiss_ = !found; }
+    bool Searching() const { return current_ == SearchPage; }
+    Rect SearchBounds() const;
+    const wchar_t* SearchHint() const { return Text("search.hint"); }
+    const std::wstring& Query() const { return query_; }
+    void SetQuery(std::wstring text);
     float BackgroundAlpha() const;
     void SetEditorFailed(bool failed) { editorFailed_ = failed; }
     void Wheel(Point mouse, int direction);
@@ -95,6 +113,23 @@ private:
         std::wstring text;
         bool disabled;
     };
+    static constexpr int HomePage = -1, SearchPage = -2;
+    static constexpr size_t PinLimit = 32;
+    // A page, visible SML property, or typed control. No consumer pointers survive a page rebuild.
+    struct Route {
+        std::string mod, page, control;
+        uint32_t type{};
+        bool operator==(const Route&) const = default;
+        bool From(const Page& p) const { return mod == p.mod && page == p.id; }
+        bool Empty() const { return mod.empty(); }
+        std::string Encode() const;
+    };
+    struct Entry {
+        Route route;
+        std::wstring title, source, keywords;
+        bool changed{};
+        std::wstring readout;
+    };
     struct Row {
         uint32_t type{};
         std::string id;
@@ -108,6 +143,9 @@ private:
         std::vector<std::wstring> labelLines, detailLines;
         float height{}, primaryHeight{}, fieldX{}, fieldWidth{}, labelX{}, labelWidth{}, valueX{}, hitWidth{};
         bool inlineValue{}, stacked{};
+        Route route;
+        std::wstring source;
+        bool link{}, changed{};
         void Measure(const Canvas& canvas, float width);
         Rect ControlBox(Rect box) const;
         bool Actionable() const;
@@ -117,7 +155,8 @@ private:
         std::string group;
         int page;  // -1 for a category.
     };
-    enum class Target { Close, Settings, Nav, Editor, Row, Button, Step, Segment, Option, ApplyInput, CancelInput, PasteInput, ClearInput };
+    enum class Target { Close, Settings, Nav, Editor, Row, Button, Step, Segment, Option,
+                        ApplyInput, CancelInput, PasteInput, ClearInput, Home, Search, Changes, Pin, Link };
     struct Hit { Rect rect; Target target; int index; size_t button{}; };
     struct Focus {
         Target target;
@@ -145,12 +184,29 @@ private:
     void ToggleSettings();
     void RebuildNav();
     void RebuildRows();
+    std::vector<Row> BuildPage(int index, bool& failed);
+    void RebuildWorkbench();
+    void RebuildSearch();
+    void IndexPages();
+    std::wstring Readout(const NativeSetting& entry) const;
+    void OpenSearch(bool changes);
+    void Follow(const Route& route);
+    void SetFocus(Focus item);
+    void InvalidateCatalog();
+    void LoadPins(const std::wstring& encoded);
+    Route PageRoute(int index) const;
+    bool IsPinned(const Route& route) const;
+    void TogglePin(Route route);
+    void AddLink(const Entry& entry, bool missing = false);
+    void DrawTools(const Canvas& c, Point mouse);
+    void DrawPin(const Canvas& c, Rect box, int index, Point mouse);
     void DrawNavigation(const Canvas& c, Point mouse);
     void DrawPage(const Canvas& c, Point mouse);
     void DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point mouse);
     void DrawInput(const Canvas& c, const Row& row, Rect box, bool active);
     void DrawChoices(const Canvas& c, Rect anchor, Point mouse);
     void DrawFooter(const Canvas& c, Point mouse);
+    void DrawPrompts(const Canvas& c) const;
     const Hit* HitAt(Point mouse) const;
     void UpdateHover(Point mouse);
     void Play(Sound sound) const;
@@ -161,7 +217,7 @@ private:
     void MoveFocus(int direction);
     bool Focused(Target target, int index = 0, size_t button = 0) const;
     void Dispatch(int index, double value, const wchar_t* text = nullptr);
-    void Dispatch(uint32_t type, std::string id, double value, const wchar_t* text);
+    void Dispatch(int index, uint32_t type, std::string id, double value, const wchar_t* text);
     void BeginInput(int index);
     void FinishInput(bool submit);
     void InsertText(std::wstring_view value);
@@ -178,6 +234,17 @@ private:
     std::vector<Page> pages_;
     std::vector<NavItem> nav_;
     std::vector<Row> rows_;
+    std::vector<Row>* collecting_ = nullptr;
+    int buildingPage_ = -1;
+    std::vector<Route> pins_, recent_;
+    std::vector<Entry> index_;
+    std::vector<NativeSetting> (*readNative_)() = nullptr;
+    std::vector<NativeSetting> native_;
+    std::wstring query_, nativeTarget_;
+    Route pending_;
+    bool changesOnly_{}, catalogDirty_ = true, nativeMiss_{}, pinLimitReached_{};
+    int changedCount_{}, searchReturn_ = HomePage, searchReturnRow_{}, searchReturnNav_{};
+    Rect searchBox_{};
     std::vector<std::wstring> pageDescription_;
     std::unordered_set<std::string> folded_, blockers_;
     std::vector<Hit> hits_;
@@ -198,7 +265,8 @@ private:
     std::wstring edited_;
     uint32_t shortcut_ = FmpKeys::DefaultPanel;
     std::wstring shortcutLabel_ = FmpKeys::Format(FmpKeys::DefaultPanel);
-    int transparency_ = 0;
+    int transparency_ = 0, scalePercent_ = 100;
+    bool openWorkbench_{};
     double dragValue_{};
     bool navDirty_ = true, dirty_ = true, building_ = false;
     bool dim_ = true, highContrast_ = false, failed_ = false, editorFailed_ = false;

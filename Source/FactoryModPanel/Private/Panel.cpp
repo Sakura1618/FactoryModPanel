@@ -14,22 +14,22 @@
 namespace Fmp {
 namespace {
 
-constexpr float PanelWidth = 840, PanelHeight = 640, Sidebar = 182, NavHeight = 30;
-constexpr float HeaderHeight = 42, FooterHeight = 32, BodyInset = 10;
+constexpr float PanelWidth = 840, PanelHeight = 640, Sidebar = 194, NavHeight = 29;
+constexpr float HeaderHeight = 48, FooterHeight = 36, BodyInset = 10, PinWidth = 28;
 constexpr float RowInset = 10, RowGap = 2, FieldHeight = 28;
 constexpr float ButtonGap = 4, ControlGap = 12, CheckSize = 22, CheckGap = 8;
 constexpr float LabelSize = 17, DetailSize = 15, LabelLine = 21, DetailLine = 19;
 constexpr int MaxOptionsVisible = 7;
 constexpr float OptionHeight = 28;
-// Warm neutrals with a single accent, following the SFUIKit orange-grey palette.
-constexpr uint32_t Shadow = 0x0b0a09, Edge = 0x5b5146;
-constexpr uint32_t Header = 0x302e2b, Side = 0x201f1d, Body = PanelBodyColor, Footer = 0x242321;
-constexpr uint32_t Line = 0x413b34, LineSoft = 0x332f2a;
-constexpr uint32_t CardFocus = 0x423b32, CardOff = 0x292724;
-constexpr uint32_t Quiet = 0x292725, Field = 0x211f1d, FieldEdge = 0x8f8b84;
-constexpr uint32_t Hover = 0x46413b, Selected = 0x514031, OnOrange = 0x201a14;
-constexpr uint32_t Orange = 0xe59445, OrangeHi = 0xf7b06a, OrangeLo = 0x91633c;
-constexpr uint32_t Ink = 0xf2ede3, Muted = 0xbdb5a7, Faint = 0x8f867a, Disabled = 0x6d655b, Knob = 0xfff7ea;
+// Neutral game menu surfaces with the same orange on selections and shortcut caps.
+constexpr uint32_t Shadow = 0x000000, Edge = 0x575757;
+constexpr uint32_t Header = 0x3f3f3f, Side = 0x292929, Body = PanelBodyColor, Footer = 0x3f3f3f;
+constexpr uint32_t Line = 0x515151, LineSoft = 0x363636;
+constexpr uint32_t CardFocus = 0x4d4d4d, CardOff = 0x303030;
+constexpr uint32_t Quiet = 0x303030, Field = 0x191919, FieldEdge = 0x858585;
+constexpr uint32_t Hover = 0x575757, Selected = 0x694426, SearchGray = 0x666666;
+constexpr uint32_t Orange = 0xe59344, OrangeHi = 0xffab56, OrangeLo = 0x99663b;
+constexpr uint32_t Ink = 0xffffff, Muted = 0xcccccc, Faint = 0xb3b3b3, Disabled = 0x999999, Knob = 0xffffff;
 
 enum class Align { Left, Center, Right };
 
@@ -51,6 +51,38 @@ constexpr KnownLanguage KnownLanguages[] = {
 struct DefaultText { const char* key; const wchar_t* value; };
 constexpr DefaultText Defaults[] = {
     {"panel.title", L"Mod Panel"},
+    {"bench.title", L"Workbench"},
+    {"bench.pages", L"Mod pages"},
+    {"bench.pinPage", L"Pin page"},
+    {"bench.pinned", L"Pinned"},
+    {"bench.pin", L"Pin to workbench"},
+    {"bench.remove", L"Remove from workbench"},
+    {"bench.full", L"32 pins in use. Remove one to add another."},
+    {"bench.guide", L"Keep your tools together"},
+    {"bench.tip", L"Use the bookmark beside a control to run it here. Pin settings from search."},
+    {"bench.links", L"Quick links"},
+    {"bench.recent", L"Recently opened"},
+    {"bench.browse", L"Explore pages"},
+    {"bench.unavailable", L"Currently unavailable"},
+    {"hint.select", L"Select"},
+    {"hint.open", L"Open"},
+    {"hint.pin", L"Pin"},
+    {"hint.unpin", L"Unpin"},
+    {"hint.back", L"Back"},
+    {"hint.close", L"Close"},
+    {"hint.all", L"Select all"},
+    {"search.title", L"Search"},
+    {"search.hint", L"Find a page, control or setting"},
+    {"search.changed", L"Changed"},
+    {"search.diff", L"SML settings off default"},
+    {"search.none", L"No matches. Try another name or remove the filter."},
+    {"search.defaults", L"No changes found in supported SML settings."},
+    {"search.manual", L"Find on this page"},
+    {"search.values", L"Default  →  Current"},
+    {"settings.scale.label", L"Panel scale"},
+    {"settings.scale.description", L"Resize the panel to fit your screen. Applies on release."},
+    {"settings.home.label", L"Open on workbench"},
+    {"settings.home.description", L"Always show the workbench when using the panel shortcut."},
     {"nav.categories", L"Categories"},
     {"sml.category", L"Mod configurations"},
     {"sml.description", L"Settings from the game's Mods menu."},
@@ -61,7 +93,6 @@ constexpr DefaultText Defaults[] = {
     {"input.apply", L"Apply"},
     {"input.hint", L"Click to enter"},
     {"keybind.capture", L"Press a key…"},
-    {"keybind.cancel", L"Esc to cancel binding"},
     {"page.noPages", L"No pages available"},
     {"page.failed", L"This mod could not load its page."},
     {"page.empty", L"This page has no controls."},
@@ -296,6 +327,30 @@ void Chevron(const Canvas& c, Point p, bool down, uint32_t color, float thicknes
     Segment(c, {p.x, p.y + tip}, {p.x + 4, p.y - tip}, color, thickness);
 }
 
+void Bookmark(const Canvas& c, Point p, uint32_t ink, bool filled) {
+    if (filled) {
+        Fill(c, {p.x - 5, p.y - 7, 10, 10}, ink);
+        for (int i = 0; i < 3; ++i) {
+            Fill(c, {p.x - 5, p.y + 3 + i, 4.5f - i, 1}, ink);
+            Fill(c, {p.x + 0.5f + i, p.y + 3 + i, 4.5f - i, 1}, ink);
+        }
+    }
+    const Point corners[]{{-5,-7}, {5,-7}, {5,7}, {0,3}, {-5,7}, {-5,-7}};
+    for (size_t i = 1; i < std::size(corners); ++i)
+        Segment(c, {p.x + corners[i-1].x, p.y + corners[i-1].y}, {p.x + corners[i].x, p.y + corners[i].y}, ink);
+}
+
+void Magnifier(const Canvas& c, Point p, uint32_t ink) {
+    // Slate antialiases line ends. Overlap joins so the lens stays continuous at 720p.
+    constexpr float step = 6.2831853f / 10;
+    for (int i = 0; i < 10; ++i) {
+        const float a = (i - .24f) * step, b = (i + 1.24f) * step;
+        Segment(c, {p.x + 6 * std::cos(a), p.y + 6 * std::sin(a)},
+                   {p.x + 6 * std::cos(b), p.y + 6 * std::sin(b)}, ink, 1.8f);
+    }
+    Segment(c, {p.x + 4, p.y + 4}, {p.x + 10, p.y + 10}, ink, 2);
+}
+
 void Gear(const Canvas& c, Point center, uint32_t color) {
     constexpr float tau = 6.2831853f;
     Point first{}, previous{};
@@ -348,7 +403,7 @@ void DrawButton(const Canvas& c, Rect button, std::wstring_view text, bool enabl
     Fill(c, button, over ? Orange : enabled ? Hover : CardOff);
     Outline(c, button, over && highContrast ? Ink : enabled ? FieldEdge : Line, over && highContrast ? 2.0f : 1.0f);
     if (enabled && !over) Fill(c, {button.x + 1, button.y + button.h - 2, button.w - 2, 1}, Line);
-    Label(c, Inset(button, 4), text, 15, over ? OnOrange : enabled ? Ink : Faint, Align::Center);
+    Label(c, Inset(button, 4), text, 15, enabled ? Ink : Faint, Align::Center);
 }
 
 std::wstring Number(double value) {
@@ -397,6 +452,12 @@ bool Rect::Contains(Point p) const {
 }
 
 void Panel::Row::Measure(const Canvas& c, float width) {
+    if (!route.Empty()) width -= PinWidth;
+    if (link) {
+        height = 41;
+        hitWidth = width;
+        return;
+    }
     const float inner = width - 2 * RowInset;
     const bool check = type == FMP_TOGGLE;
     const bool readout = type == FMP_TEXT;
@@ -439,7 +500,7 @@ void Panel::Row::Measure(const Canvas& c, float width) {
         // Keep the control beside its own caption. A narrow pair can wrap into its own second line.
         fieldWidth = std::min(fieldWidth, inner);
         stacked = caption + ControlGap + fieldWidth > inner &&
-                  (paired || inner - fieldWidth - ControlGap < 120);
+                  (paired || inner - fieldWidth - ControlGap < 120 || caption > 2 * (inner - fieldWidth - ControlGap));
         if (!stacked) {
             labelWidth = std::min(caption + 1, inner - fieldWidth - ControlGap);
             fieldX = labelX + labelWidth + ControlGap;
@@ -480,6 +541,9 @@ void Panel::Configure(std::wstring path, std::wstring gameLanguage, std::wstring
     LoadLocales(localization);
     if (!config_.empty()) {
         const auto settings = Platform::ReadSettings(config_);
+        LoadPins(settings.pins);
+        scalePercent_ = std::clamp(settings.scale, 85, 125);
+        openWorkbench_ = settings.home != 0;
         dim_ = settings.dim != 0;
         highContrast_ = settings.contrast != 0;
         transparency_ = std::clamp(settings.transparency, 0, 100);
@@ -524,6 +588,7 @@ void Panel::ApplyLanguage() {
     localeCode_ = code;
     language_ = Widen(code);
     UpdateSettingsPage();
+    InvalidateCatalog();
     navDirty_ = dirty_ = true;
 }
 
@@ -684,6 +749,15 @@ void Panel::BuildSettings(void* data, const FmpWriter* writer) {
     row.choice_count = static_cast<uint32_t>(languages.size());
     row.value = selected;
     writer->add_pair(writer->context, &transparency, &row);
+    FmpRow scale = transparency;
+    scale.id = "scale";
+    scale.label = panel.Text("settings.scale.label");
+    scale.description = panel.Text("settings.scale.description");
+    scale.value = panel.scalePercent_;
+    scale.minimum = 85;
+    scale.maximum = 125;
+    scale.step = 5;
+    writer->add(writer->context, &scale);
     row.type = FMP_SECTION;
     row.id = nullptr;
     row.label = panel.Text("settings.section.input");
@@ -695,12 +769,20 @@ void Panel::BuildSettings(void* data, const FmpWriter* writer) {
     row.description = panel.Text("settings.hotkey.description");
     row.value = panel.shortcut_;
     writer->add(writer->context, &row);
+    row.type = FMP_TOGGLE;
+    row.id = "home";
+    row.label = panel.Text("settings.home.label");
+    row.description = panel.Text("settings.home.description");
+    row.value = panel.openWorkbench_;
+    writer->add(writer->context, &row);
 }
 
 void Panel::ChangeSetting(void* data, const FmpEvent* event) {
     auto& panel = *static_cast<Panel*>(data);
     const std::string_view id(event->row_id);
     if (id == "dim") panel.dim_ = event->value != 0;
+    if (id == "scale") panel.scalePercent_ = static_cast<int>(event->value);
+    if (id == "home") panel.openWorkbench_ = event->value != 0;
     if (id == "transparency") panel.transparency_ = static_cast<int>(event->value);
     if (id == "contrast") panel.highContrast_ = event->value != 0;
     if (id == "language") {
@@ -722,10 +804,16 @@ void Panel::SaveSettings() const {
     if (config_.empty()) return;
     Platform::Settings settings;
     settings.dim = dim_;
+    settings.home = openWorkbench_;
+    settings.scale = scalePercent_;
     settings.contrast = highContrast_;
     settings.transparency = transparency_;
     settings.shortcut = shortcutLabel_;
     settings.language = languageOverride_.empty() ? L"system" : Widen(languageOverride_);
+    for (const auto& pin : pins_) {
+        if (!settings.pins.empty()) settings.pins += L',';
+        settings.pins += Widen(pin.Encode());
+    }
     Platform::WriteSettings(config_, settings);
 }
 
@@ -753,6 +841,7 @@ FmpResult Panel::Register(const FmpPage* page) {
                       CopyText(page->description, 320), page->category_order, page->page_order,
                       page->user_data, page->build, page->on_event});
     navDirty_ = true;
+    InvalidateCatalog();
     return FMP_OK;
 }
 
@@ -762,7 +851,14 @@ FmpResult Panel::Unregister(const char* mod, const char* id) {
     const int index = Find(mod, id);
     if (index < 0) return FMP_NOT_FOUND;
     const std::string group = pages_[index].group;
+    if (current_ == HomePage) {
+        FinishInput(false);
+        capture_ = picker_ = drag_ = -1;
+    }
+    if (index == searchReturn_) searchReturn_ = HomePage;
+    else if (index < searchReturn_) --searchReturn_;
     pages_.erase(pages_.begin() + index);
+    InvalidateCatalog();
     if (std::none_of(pages_.begin(), pages_.end(), [&](const Page& page) { return page.group == group; })) {
         folded_.erase(group);
     }
@@ -782,7 +878,8 @@ FmpResult Panel::Refresh(const char* mod, const char* id) {
     if (!ValidId(mod) || !ValidId(id)) return FMP_INVALID_ARGUMENT;
     const int index = Find(mod, id);
     if (index < 0) return FMP_NOT_FOUND;
-    if (index == current_) dirty_ = true;
+    if (index == current_ || (current_ == HomePage && std::any_of(pins_.begin(), pins_.end(),
+            [&](const Route& pin) { return !pin.control.empty() && pin.From(pages_[index]); }))) dirty_ = true;
     return FMP_OK;
 }
 
@@ -813,6 +910,16 @@ void Panel::SelectIndex(int index) {
         returnNav_ = navFirst_;
     }
     current_ = index;
+    nativeTarget_.clear();
+    pending_ = {};
+    nativeMiss_ = pinLimitReached_ = false;
+    if (current_ < 0) InvalidateCatalog();
+    if (index >= 0 && !IsSettings(index)) {
+        const auto key = PageRoute(index);
+        std::erase(recent_, key);
+        recent_.insert(recent_.begin(), key);
+        if (recent_.size() > 5) recent_.pop_back();
+    }
     editorFailed_ = false;
     if (current_ >= 0) folded_.erase(pages_[current_].group);
     rowFirst_ = 0;
@@ -823,6 +930,7 @@ void Panel::SelectIndex(int index) {
 }
 
 void Panel::SetStandardPages(const std::vector<std::pair<std::string, std::wstring>>& mods) {
+    InvalidateCatalog();
     constexpr const char* owner = "FactoryModPanel.SML";
     for (int i = static_cast<int>(pages_.size()) - 1; i >= 0; --i) {
         if (!pages_[i].build && std::none_of(mods.begin(), mods.end(),
@@ -879,11 +987,18 @@ float Panel::BackgroundAlpha() const {
 }
 
 void Panel::OnOpen() {
+    InvalidateCatalog();
     if (current_ >= 0) folded_.erase(pages_[current_].group);
     navDirty_ = dirty_ = true;
 }
 
 void Panel::OnClose() {
+    if (Searching()) {
+        SelectIndex(searchReturn_);
+        rowFirst_ = searchReturnRow_;
+        navFirst_ = searchReturnNav_;
+    }
+    InvalidateCatalog();
     FinishInput(false);
     capture_ = picker_ = drag_ = -1;
     hits_.clear();
@@ -900,6 +1015,10 @@ void Panel::Clear() {
     rows_.clear();
     folded_.clear();
     blockers_.clear();
+    pins_.clear();
+    recent_.clear();
+    native_.clear();
+    searchReturn_ = HomePage;
     current_ = returnPage_ = -1;
     returnRow_ = returnNav_ = rowFirst_ = navFirst_ = 0;
     focus_.reset();
@@ -917,11 +1036,6 @@ void Panel::RebuildNav() {
         return std::tie(first.groupOrder, first.category, first.group, first.pageOrder, first.title, first.mod, first.id) <
                std::tie(second.groupOrder, second.category, second.group, second.pageOrder, second.title, second.mod, second.id);
     });
-    if (current_ < 0 && !order.empty()) {
-        current_ = order.front();
-        folded_.erase(pages_[current_].group);
-        dirty_ = true;
-    }
     if (focus_ && focus_->target == Target::Nav) focus_.reset();
     nav_.clear();
     int selected = -1;
@@ -941,7 +1055,7 @@ void Panel::RebuildNav() {
 }
 
 bool Panel::HasControlId(std::string_view id) const {
-    return std::any_of(rows_.begin(), rows_.end(), [&](const Row& row) {
+    return std::any_of(collecting_->begin(), collecting_->end(), [&](const Row& row) {
         return row.id == id || std::any_of(row.buttons.begin(), row.buttons.end(), [&](const Button& button) {
             return button.id == id;
         });
@@ -954,14 +1068,14 @@ FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     if (!panel.building_) return FMP_BUSY;
     if (!row || row->size < offsetof(FmpRow, text) || row->type > FMP_KEYBIND ||
         (row->type >= FMP_INPUT && row->size < offsetof(FmpRow, buttons)) || !row->label || !*row->label ||
-        panel.rows_.size() >= 512) return FMP_INVALID_ARGUMENT;
+        panel.collecting_->size() >= 512) return FMP_INVALID_ARGUMENT;
 
     Row next;
     next.type = row->type;
     next.label = CopyText(row->label, 192);
     next.description = CopyText(row->description, 320);
     next.disabled = row->disabled != 0;
-    const bool hasEvent = panel.pages_[panel.current_].event != nullptr;
+    const bool hasEvent = panel.pages_[panel.buildingPage_].event != nullptr;
     if (next.type == FMP_STEPPER || next.type == FMP_SEGMENTED || next.type == FMP_KEYBIND ||
         (row->type >= FMP_TOGGLE && row->type <= FMP_INPUT)) {
         if (!ValidId(row->id) || panel.HasControlId(row->id)) return FMP_INVALID_ARGUMENT;
@@ -1033,7 +1147,13 @@ FmpResult Panel::AddRow(void* context, const FmpRow* row) {
     default:
         break;
     }
-    panel.rows_.push_back(std::move(next));
+    if (!panel.IsSettings(panel.buildingPage_) && !(next.inputFlags & FMP_INPUT_MASKED) &&
+        (!next.id.empty() || !next.buttons.empty())) {
+        next.route = panel.PageRoute(panel.buildingPage_);
+        next.route.type = next.type;
+        next.route.control = next.buttons.empty() ? next.id : next.buttons.front().id;
+    }
+    panel.collecting_->push_back(std::move(next));
     return FMP_OK;
 }
 
@@ -1046,17 +1166,36 @@ FmpResult Panel::AddPair(void* context, const FmpRow* left, const FmpRow* right)
             return FMP_INVALID_ARGUMENT;
         }
     }
-    const size_t first = panel.rows_.size();
+    const size_t first = panel.collecting_->size();
     auto result = AddRow(context, left);
     if (result != FMP_OK) return result;
     result = AddRow(context, right);
     if (result != FMP_OK) {
-        panel.rows_.pop_back();
+        panel.collecting_->pop_back();
         return result;
     }
-    panel.rows_[first].declaredPair = panel.rows_[first].paired = panel.rows_[first].pairStart = true;
-    panel.rows_[first + 1].paired = true;
+    (*panel.collecting_)[first].declaredPair = (*panel.collecting_)[first].paired = (*panel.collecting_)[first].pairStart = true;
+    (*panel.collecting_)[first + 1].paired = true;
     return FMP_OK;
+}
+
+std::vector<Panel::Row> Panel::BuildPage(int index, bool& failed) {
+    std::vector<Row> result;
+    const auto& page = pages_[index];
+    const FmpWriter writer{sizeof(FmpWriter), this, AddRow, language_.c_str(), AddPair};
+    collecting_ = &result;
+    buildingPage_ = index;
+    building_ = true;
+    try {
+        page.build(page.data, &writer);
+    } catch (...) {
+        result.clear();
+        failed = true;
+    }
+    building_ = false;
+    buildingPage_ = -1;
+    collecting_ = nullptr;
+    return result;
 }
 
 void Panel::RebuildRows() {
@@ -1064,30 +1203,36 @@ void Panel::RebuildRows() {
     measuredWidth_ = 0;
     failed_ = false;
     hits_.clear();
+    Route previous;
     std::string focusId;
-    if (focus_ && (focus_->target == Target::Row || focus_->target == Target::Button)) {
+    if (focus_ && (focus_->target == Target::Row || focus_->target == Target::Link || focus_->target == Target::Button)) {
         const Row& row = rows_[focus_->index];
+        previous = row.route;
         focusId = focus_->target == Target::Button ? row.buttons[focus_->button].id : row.id;
         focus_.reset();
     }
     rows_.clear();
-    if (current_ < 0 || !pages_[current_].build) { rowFirst_ = 0; return; }
-
-    const Page& page = pages_[current_];
-    const FmpWriter writer{sizeof(FmpWriter), this, AddRow, language_.c_str(), AddPair};
-    building_ = true;
-    try {
-        page.build(page.data, &writer);
-    } catch (...) {
-        rows_.clear();
-        failed_ = true;
+    if (current_ < 0) {
+        if (catalogDirty_) {
+            if (readNative_) native_ = readNative_();
+            changedCount_ = static_cast<int>(std::count_if(native_.begin(), native_.end(),
+                [](const NativeSetting& entry) { return entry.changed; }));
+            if (Searching()) IndexPages();
+            catalogDirty_ = false;
+        }
+        if (Searching()) {
+            RebuildSearch();
+            return;
+        }
+        RebuildWorkbench();
+    } else if (pages_[current_].build) {
+        rows_ = BuildPage(current_, failed_);
     }
-    building_ = false;
-
-    if (!focusId.empty()) {
+    if (!previous.Empty() || !focusId.empty()) {
         for (const auto item : FocusOrder()) {
-            if ((item.target == Target::Row && rows_[item.index].id == focusId) ||
-                (item.target == Target::Button && rows_[item.index].buttons[item.button].id == focusId)) {
+            if (item.target != Target::Button && item.target != Target::Row && item.target != Target::Link) continue;
+            const auto& row = rows_[item.index];
+            if (row.route == previous && (item.target == Target::Button ? row.buttons[item.button].id : row.id) == focusId) {
                 focus_ = item;
                 break;
             }
@@ -1098,7 +1243,8 @@ void Panel::RebuildRows() {
 void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
     hits_.clear();
     if (width < 320 || height < 240) { frame_ = bodyArea_ = {}; return; }
-    scale_ = std::min({width / 760.0f, height / 900.0f, 2.4f});
+    const float baseScale = std::min({width / 760.0f, height / 900.0f, 2.4f});
+    scale_ = std::min({baseScale * (scalePercent_ / 100.0f), width / 760.0f, height / (PanelHeight + 32)});
     const bool navChanged = navDirty_;
     if (navDirty_) RebuildNav();
     if (dirty_ && !IsEditing() && !IsCapturingKey() && picker_ < 0 && drag_ < 0) RebuildRows();
@@ -1113,12 +1259,16 @@ void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
     const float inset = native ? 4.0f : BodyInset;
     const float left = (settings ? 0.0f : Sidebar) + inset;
     const float contentWidth = panelWidth_ - left - inset;
+    const float tools = Searching() ? 58.0f : current_ == HomePage ? 80.0f : 0.0f;
     if (measuredWidth_ != contentWidth || measuredScale_ != scale_) {
         measuredWidth_ = contentWidth;
         measuredScale_ = scale_;
         pageDescription_.clear();
         if (current_ >= 0 && !settings && !native)
             pageDescription_ = Wrap(c, pages_[current_].description, DetailSize, contentWidth);
+        // Keep both the controls and the frame accessible with very long translations.
+        const float available = PanelHeight - FooterHeight - HeaderHeight - 12 - tools -
+                                static_cast<float>(pageDescription_.size()) * DetailLine;
         rowsHeight_ = 0;
         for (int first = 0; first < static_cast<int>(rows_.size()); first = NextLine(first)) {
             auto& row = rows_[first];
@@ -1131,18 +1281,38 @@ void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
             }
             const float w = row.pairStart ? (contentWidth - ButtonGap) / 2 : contentWidth;
             for (int i = first; i < NextLine(first); ++i) rows_[i].Measure(c, w);
+            if (row.pairStart && LineHeight(first) > available) {
+                row.pairStart = row.paired = rows_[first + 1].paired = false;
+                row.Measure(c, contentWidth);
+            }
+            if (!row.link && row.height > available && !row.detailLines.empty()) {
+                while (row.height > available && !row.detailLines.empty()) {
+                    row.detailLines.pop_back();
+                    row.height -= DetailLine;
+                }
+                if (!row.detailLines.empty()) row.detailLines.back() += L"…";
+            }
             rowsHeight_ += LineHeight(first);
         }
     }
-    const float bodyTop = HeaderHeight + (native ? 4 : 6) + static_cast<float>(pageDescription_.size()) * DetailLine;
-    const float navTop = HeaderHeight + 4;
+    const float bodyTop = HeaderHeight + (native ? 4 : 6) + tools + static_cast<float>(pageDescription_.size()) * DetailLine;
+    const float navTop = HeaderHeight + 88;
     const float foot = PanelHeight - FooterHeight;
     bodyArea_ = {left, bodyTop, contentWidth, foot - bodyTop - 6};
     navArea_ = {4, navTop, Sidebar - 8, foot - navTop - 4};
     rowFirst_ = std::clamp(rowFirst_, 0, LastFirstRow());
     if (rowFirst_ > 0 && rows_[rowFirst_ - 1].pairStart) --rowFirst_;
+    if (!pending_.Empty()) {
+        const auto match = std::find_if(rows_.begin(), rows_.end(), [&](const Row& row) { return row.route == pending_; });
+        if (match != rows_.end()) {
+            const int index = static_cast<int>(match - rows_.begin());
+            keyboardFocus_ = true;
+            SetFocus({match->buttons.empty() ? Target::Row : Target::Button, index});
+        }
+        pending_ = {};
+    }
     RevealNav(-1);
-    if (navChanged && current_ >= 0) {
+    if (navChanged && current_ >= 0) { // Negative page indices are the workbench and search.
         const auto selected = std::find_if(nav_.begin(), nav_.end(), [&](const NavItem& item) { return item.page == current_; });
         if (selected != nav_.end()) RevealNav(static_cast<int>(selected - nav_.begin()));
     }
@@ -1152,35 +1322,228 @@ void Panel::Draw(const Canvas& screen, float width, float height, Point mouse) {
         dragValue_ = SliderValue(rows_[drag_], mouse.x);
 
     const float alpha = BackgroundAlpha();
+    if (alpha > 0) {
+        Fill(c, {-5, 4, 5, PanelHeight - 4}, Shadow, alpha * .26f);
+        Fill(c, {panelWidth_, 4, 5, PanelHeight - 4}, Shadow, alpha * .26f);
+        Fill(c, {-5, PanelHeight, panelWidth_ + 10, 8}, Shadow, alpha * .26f);
+    }
     Fill(c, {0, 0, panelWidth_, HeaderHeight}, Header, alpha);
     Fill(c, {0, foot, panelWidth_, FooterHeight}, Footer, alpha);
     const float split = settings ? 0.0f : Sidebar;
     if (!settings) Fill(c, {0, HeaderHeight, Sidebar, foot - HeaderHeight}, Side, alpha);
     Fill(c, {split, HeaderHeight, panelWidth_ - split, foot - HeaderHeight}, Body, alpha);
     Outline(c, {0, 0, panelWidth_, PanelHeight}, Edge);
-    Fill(c, {0, 0, panelWidth_, 2}, Orange);
+    if (!settings) Fill(c, {1, 4, Sidebar - 2, HeaderHeight - 5}, Hover, alpha);
     Fill(c, {1, HeaderHeight - 1, panelWidth_ - 2, 1}, Line);
     Fill(c, {1, foot, panelWidth_ - 2, 1}, Line);
     if (!settings) {
         Fill(c, {Sidebar - 1, 2, 1, foot - 2}, Line);
-        Label(c, {12, 2, Sidebar - 24, HeaderHeight - 3}, Text("panel.title"), 19, Ink);
+        // Three angled bars form the panel mark and stay crisp at fractional DPI.
+        for (int i = 0; i < 3; ++i) {
+            const float x = 16.0f + i * 7;
+            Segment(c, {x, 33}, {x + 6, 17}, i == 2 ? Ink : Orange, 4);
+        }
+        Label(c, {46, 2, Sidebar - 53, HeaderHeight - 3}, Text("panel.title"), 19, Ink);
     }
     const float titleLeft = split + BodyInset;
-    const auto title = current_ >= 0 ? std::wstring_view(pages_[current_].title) : std::wstring_view(Text("nav.categories"));
-    Label(c, {titleLeft, 2, panelWidth_ - titleLeft - 54, HeaderHeight - 3}, title, 23, Ink);
-    const Rect close{panelWidth_ - 40, 5, 34, 32};
+    std::wstring title = current_ >= 0 ? pages_[current_].title : Text(Searching() ? "search.title" : "bench.title");
+    if (Searching()) title += L"   /   " + std::to_wstring(rows_.size());
+    float titleRight = panelWidth_ - 54;
+    if (Searching() && changesOnly_) {
+        Label(c, {titleRight - 230, 2, 230, HeaderHeight - 3}, Text("search.values"), 15, OrangeHi, Align::Right);
+        titleRight -= 230;
+    }
+    if (!settings && current_ >= 0) {
+        const auto* label = Text(IsPinned(PageRoute(current_)) ? "bench.pinned" : "bench.pinPage");
+        const float w = std::min(174.0f, TextWidth(c, label, 14) + 39);
+        titleRight -= w;
+        DrawPin(c, {titleRight, 10, w, 30}, -1, mouse);
+    }
+    Label(c, {titleLeft + 4, 2, titleRight - titleLeft - 12, HeaderHeight - 3}, title, 22, Ink);
+    const Rect close{panelWidth_ - 49, 1, 48, HeaderHeight - 2};
     const bool closeHover = close.Contains(mouse);
-    if (closeHover) Fill(c, close, Orange);
+    Fill(c, close, closeHover ? Orange : Hover, closeHover ? 1 : alpha);
     const Point centre{close.x + close.w / 2, close.y + close.h / 2};
-    Segment(c, {centre.x - 6, centre.y - 6}, {centre.x + 6, centre.y + 6}, closeHover ? OnOrange : Ink, 2);
-    Segment(c, {centre.x + 6, centre.y - 6}, {centre.x - 6, centre.y + 6}, closeHover ? OnOrange : Ink, 2);
+    Segment(c, {centre.x - 6, centre.y - 6}, {centre.x + 6, centre.y + 6}, Ink, 2);
+    Segment(c, {centre.x + 6, centre.y - 6}, {centre.x - 6, centre.y + 6}, Ink, 2);
     hits_.push_back({close, Target::Close, 0});
     if (Focused(Target::Close)) Outline(c, close, OrangeHi, 2);
 
-    if (!settings) DrawNavigation(c, mouse);
+    if (!settings) {
+        DrawTools(c, mouse);
+        DrawNavigation(c, mouse);
+    }
     DrawPage(c, mouse);
     DrawFooter(c, mouse);
+    DrawPrompts(c);
     UpdateHover(mouse);
+}
+
+Rect Panel::SearchBounds() const {
+    if (!Searching()) return {};
+    return {frame_.x + searchBox_.x * scale_, frame_.y + searchBox_.y * scale_,
+            searchBox_.w * scale_, searchBox_.h * scale_};
+}
+
+void Panel::DrawPin(const Canvas& c, Rect box, int index, Point mouse) {
+    const bool pinned = IsPinned(index < 0 ? PageRoute(current_) : rows_[index].route);
+    const bool over = box.Contains(mouse) && picker_ < 0;
+    const bool page = index < 0;
+    const auto color = pinned || over ? OrangeHi : page ? Muted : Faint;
+    if (over || page) Box(c, box, over ? Hover : Field, over && highContrast_ ? Ink : pinned ? OrangeLo : Line);
+    Bookmark(c, {box.x + (page ? 16 : box.w / 2), box.y + box.h / 2}, color, pinned);
+    if (page) Label(c, {box.x + 30, box.y, box.w - 34, box.h}, Text(pinned ? "bench.pinned" : "bench.pinPage"), 14, color);
+    hits_.push_back({box, Target::Pin, index});
+}
+
+void Panel::DrawTools(const Canvas& c, Point mouse) {
+    const Rect home{8, HeaderHeight + 8, Sidebar - 16, 34};
+    const Rect search{8, home.y + 40, home.w, 32};
+    const bool here = current_ == HomePage;
+    const bool homeOver = home.Contains(mouse) && picker_ < 0;
+    Fill(c, home, here ? Orange : homeOver ? Hover : Header, here ? 1 : BackgroundAlpha());
+    const auto ink = Ink;
+    for (int i = 0; i < 4; ++i)
+        Fill(c, {home.x + 11 + (i % 2) * 9, home.y + 9 + (i / 2) * 9, 6, 6}, ink);
+    Label(c, {home.x + 36, home.y, home.w - 70, home.h}, Text("bench.title"), 17, ink);
+    Label(c, {home.x + home.w - 34, home.y, 24, home.h}, std::to_wstring(pins_.size()), 15, ink, Align::Right);
+    if (Focused(Target::Home) || (homeOver && highContrast_)) Outline(c, home, Ink, 2);
+    hits_.push_back({home, Target::Home, 0});
+
+    const bool over = search.Contains(mouse) && picker_ < 0;
+    Fill(c, search, Searching() ? Orange : over ? FieldEdge : SearchGray);
+    Magnifier(c, {search.x + search.w - 20, search.y + 14}, Ink);
+    Label(c, {search.x + 10, search.y, search.w - 46, search.h}, Text("search.title"), 16, Ink);
+    if (Focused(Target::Search) || (over && highContrast_)) Outline(c, search, Ink, 2);
+    hits_.push_back({search, Target::Search, 0});
+    if (current_ >= 0) return;
+
+    const float left = bodyArea_.x, width = bodyArea_.w;
+    const auto changed = std::to_wstring(changedCount_);
+    if (Searching()) {
+        const float filter = std::clamp(TextWidth(c, Text("search.changed"), 15) + 55, 130.0f, width * .43f);
+        const Rect input{left, HeaderHeight + 12, width - filter - 8, 38};
+        Fill(c, input, SearchGray);
+        Magnifier(c, {left + input.w - 22, input.y + 17}, Ink);
+        searchBox_ = {left + 10, input.y + 1, input.w - 46, input.h - 2};
+        hits_.push_back({input, Target::Search, 0});
+        const Rect toggle{left + width - filter, input.y, filter, input.h};
+        const bool hot = toggle.Contains(mouse);
+        Fill(c, toggle, changesOnly_ ? Orange : hot ? SearchGray : Hover);
+        if (changesOnly_) Check(c, {toggle.x + 16, toggle.y + toggle.h / 2}, 6, Ink);
+        Label(c, {toggle.x + 8, toggle.y, toggle.w - 12, toggle.h}, Text("search.changed"), 15,
+              Ink, Align::Center);
+        if (Focused(Target::Changes) || (hot && highContrast_)) Outline(c, toggle, Ink, 2);
+        hits_.push_back({toggle, Target::Changes, 0});
+        return;
+    }
+
+    // A quick path even on a first run with only SML-based mods installed.
+    const auto tile = [&](Rect box, Target target, const std::wstring& count, const wchar_t* label,
+                          const std::wstring& detail, uint32_t color) {
+        const bool hot = box.Contains(mouse) && picker_ < 0;
+        Fill(c, box, hot ? Hover : Header, hot ? 1 : BackgroundAlpha());
+        Fill(c, {box.x, box.y, 3, box.h}, color);
+        const float size = std::max(50.0f, TextWidth(c, count, 29) + 21);
+        Label(c, {box.x + 4, box.y, size, box.h}, count, 29, color, Align::Center);
+        const float x = box.x + size + 10;
+        Label(c, {x, box.y + 9, box.w - size - 29, 24}, label, 18, Ink);
+        Label(c, {x, box.y + 34, box.w - size - 24, 20}, detail, 14, Muted);
+        if (Focused(target, 1) || (hot && highContrast_)) Outline(c, box, Ink, 2);
+        hits_.push_back({box, target, 1});
+    };
+    const float w = (width - 8) / 2;
+    tile({left, HeaderHeight + 10, w, 64}, Target::Search, std::to_wstring(pages_.size() - 1),
+         Text("bench.pages"), Text("search.hint"), OrangeHi);
+    tile({left + w + 8, HeaderHeight + 10, w, 64}, Target::Changes, changed,
+         Text("search.changed"), Text("search.diff"), OrangeHi);
+}
+
+void Panel::DrawPrompts(const Canvas& c) const {
+    // Match the game's action strip without moving the frame or reducing the editor viewport.
+    // At 125% scale there are still 40 design units below the frame.
+    const float room = frame_.y / scale_;
+    const bool compact = room < 58;
+    const float captionSize = compact ? 14.0f : 17.0f;
+    const float keySize = compact ? 14.0f : 16.0f;
+    const float gap = compact ? 10.0f : 16.0f;
+    const float capHeight = compact ? 18.0f : 23.0f;
+    const float keyOffset = compact ? 18.0f : 29.0f;
+    const float y = PanelHeight + std::clamp(room - keyOffset - capHeight - 3, 1.0f, 14.0f);
+    struct Hint {
+        std::wstring_view label, keys;
+        float width, cap;
+    };
+    Hint hints[6]{};
+    int count = 0;
+    float total = 0;
+    const auto add = [&](const char* action, std::wstring_view keys) {
+        const auto* caption = Text(action);
+        const float cap = std::max(34.0f, TextWidth(c, keys, keySize) + 18);
+        const float width = std::max({88.0f, cap + 18, TextWidth(c, caption, captionSize) + 26});
+        total += width + (count ? gap : 0);
+        hints[count++] = {caption, keys, width, cap};
+    };
+    const bool settings = IsSettings(current_);
+    const Route* selected = nullptr;
+    if (focus_ && (focus_->target == Target::Row || focus_->target == Target::Link || focus_->target == Target::Button))
+        selected = &rows_[focus_->index].route;
+    const auto pin = [&] {
+        if (selected && selected->Empty()) return;
+        if (!selected && current_ < 0) return;
+        const bool pinned = selected ? IsPinned(*selected) : IsPinned(PageRoute(current_));
+        add(pinned ? "hint.unpin" : "hint.pin", L"Ctrl + P");
+    };
+
+    std::wstring close;
+    if (IsCapturingKey() || drag_ >= 0) {
+        add("input.cancel", L"Esc");
+    } else if (IsEditing()) {
+        add("hint.all", L"Ctrl + A");
+        add("input.paste", L"Ctrl + V");
+        add("input.apply", L"Enter");
+        add("input.cancel", L"Esc");
+    } else if (picker_ >= 0) {
+        add("hint.select", L"↑ / ↓");
+        add("input.apply", L"Enter");
+        add("input.cancel", L"Esc");
+    } else if (Searching()) {
+        if (!rows_.empty()) {
+            add("hint.select", L"↑ / ↓");
+            add("hint.open", L"Enter");
+            pin();
+        }
+        add("bench.title", L"Ctrl + Home");
+        add("hint.back", L"Esc");
+    } else if (settings) {
+        add("hint.select", L"Tab");
+        add("input.apply", L"Enter");
+        add("hint.back", L"Esc");
+        add("hint.close", shortcutLabel_);
+    } else {
+        if (shortcut_ != (FMP_KEY_CTRL | 'F')) add("search.title", L"Ctrl + F");
+        if (current_ == HomePage || StandardMod().empty()) add("hint.select", L"Tab");
+        if (shortcut_ != (FMP_KEY_CTRL | 'P')) pin();
+        if (current_ != HomePage && shortcut_ != (FMP_KEY_CTRL | 0x24)) add("bench.title", L"Ctrl + Home");
+        close = shortcutLabel_ + L" / Esc";
+        add("hint.close", close);
+    }
+
+    // Fit translated action names and long recorded chords as a group. Reserve the key width first.
+    const float spacing = (count - 1) * gap;
+    const float fit = std::min(1.0f, (panelWidth_ - spacing) / (total - spacing));
+    float x = (panelWidth_ - spacing - (total - spacing) * fit) * .5f;
+    for (int i = 0; i < count; ++i) {
+        const auto& hint = hints[i];
+        const float w = hint.width * fit;
+        const float cap = std::min(hint.cap, w - 6);
+        Fill(c, {x, y, w, keyOffset + (compact ? 3 : 6)}, Shadow, .70f);
+        Label(c, {x + 3, y, w - 6, keyOffset}, hint.label, captionSize, Ink, Align::Center);
+        const Rect key{x + (w - cap) * .5f, y + keyOffset, cap, capHeight};
+        Fill(c, key, Orange);
+        Label(c, key, hint.keys, keySize * fit, Ink, Align::Center);
+        x += w + gap;
+    }
 }
 
 void Panel::DrawFooter(const Canvas& c, Point mouse) {
@@ -1212,15 +1575,15 @@ void Panel::DrawFooter(const Canvas& c, Point mouse) {
         button(panelWidth_ - 86, Text("input.apply"), Target::ApplyInput);
         return;
     }
-    const auto& label = shortcutLabel_;
-    const float width = TextWidth(c, label, 15) + 18;
-    const Rect key{panelWidth_ - BodyInset - width, y + 4, width, action.h - 8};
-    const Rect hint{Sidebar + BodyInset, y, key.x - Sidebar - 2 * BodyInset, action.h};
-    if (IsCapturingKey()) Label(c, hint, Text("keybind.cancel"), 14, OrangeHi);
-    else if ((!settings && nav_.size() > static_cast<size_t>(navArea_.h / NavHeight)) || rowsHeight_ > bodyArea_.h + 0.5f)
-        Label(c, hint, Text("footer.scroll"), 14, Muted);
-    Outline(c, key, FieldEdge);
-    Label(c, key, label, 15, Ink, Align::Center);
+    const Rect hint{Sidebar + BodyInset, y, panelWidth_ - Sidebar - 2 * BodyInset, action.h};
+    if (pinLimitReached_) Label(c, hint, Text("bench.full"), 15, OrangeHi);
+    else if (const auto* hit = HitAt(mouse); hit && hit->target == Target::Pin) {
+        const auto route = hit->index < 0 ? PageRoute(current_) : rows_[hit->index].route;
+        Label(c, hint, Text(IsPinned(route) ? "bench.remove" : "bench.pin"), 15, OrangeHi);
+    } else if (!nativeTarget_.empty())
+        Label(c, hint, nativeMiss_ ? std::wstring(Text("search.manual")) + L"  " + nativeTarget_ : nativeTarget_,
+              15, OrangeHi);
+    else if (rowsHeight_ > bodyArea_.h + 0.5f) Label(c, hint, Text("footer.scroll"), 14, Muted, Align::Right);
 }
 
 const Panel::Hit* Panel::HitAt(Point mouse) const {
@@ -1262,15 +1625,17 @@ void Panel::DrawNavigation(const Canvas& c, Point mouse) {
         const bool hover = box.Contains(mouse) && picker_ < 0;
         const bool parent = group && current_ >= 0 && pages_[current_].group == item.group;
         const float center = box.y + box.h / 2;
-        if (active || hover || group) Fill(c, box, active ? Orange : hover ? Hover : Header, active ? 1 : BackgroundAlpha());
+        if (active || hover) Fill(c, box, active ? Orange : Hover);
         if (group) {
             Chevron(c, {box.x + 10, center}, !folded_.contains(item.group), parent ? OrangeHi : Muted);
-            Label(c, {box.x + 22, box.y, box.w - 27, box.h}, item.label, 16, parent ? Ink : Muted);
+            Label(c, {box.x + 22, box.y, box.w - 27, box.h}, item.label, 15, parent ? OrangeHi : Faint);
         } else {
-            Label(c, {box.x + 23, box.y, box.w - 29, box.h}, item.label, 16, active ? OnOrange : Ink);
+            const bool pinned = IsPinned(PageRoute(item.page));
+            Label(c, {box.x + 24, box.y, box.w - (pinned ? 48 : 30), box.h}, item.label, 16, Ink);
+            if (pinned) Bookmark(c, {box.x + box.w - 13, center}, active ? Ink : OrangeHi, true);
         }
         const bool outline = (hover && highContrast_) || Focused(Target::Nav, index);
-        if (outline || active) Outline(c, box, Ink, outline ? 2.0f : 1.0f);
+        if (outline) Outline(c, box, Ink, 2);
         hits_.push_back({box, Target::Nav, index});
     }
     if (scroll) Scrollbar(c, {navArea_.x + navArea_.w - 3, navArea_.y, 3, navArea_.h}, navFirst_, last, limit);
@@ -1286,7 +1651,7 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
     }
     if (current_ >= 0 && !pages_[current_].build && !editorFailed_) return;
     if (rows_.empty()) {
-        const auto* message = Text(current_ < 0 ? "page.noPages" : failed_ || editorFailed_ ? "page.failed" : "page.empty");
+        const auto* message = Text(Searching() ? changesOnly_ && query_.empty() ? "search.defaults" : "search.none" : failed_ || editorFailed_ ? "page.failed" : "page.empty");
         EmptyGlyph(c, {center, bodyArea_.y + 4}, failed_ || editorFailed_ ? Orange : Faint);
         Label(c, {left, bodyArea_.y + 52, bodyArea_.w, 28}, message, 17, Muted, Align::Center);
         return;
@@ -1314,6 +1679,33 @@ void Panel::DrawPage(const Canvas& c, Point mouse) {
 }
 
 void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point mouse) {
+    if (!row.route.Empty()) {
+        box.w -= PinWidth;
+        DrawPin(c, {box.x + box.w + 1, box.y + (box.h - 26) / 2, PinWidth - 2, 26}, index, mouse);
+    }
+    if (row.link) {
+        const bool over = !row.disabled && box.Contains(mouse) && picker_ < 0;
+        const bool focused = Focused(Target::Link, index);
+        const float mid = box.y + box.h / 2;
+        if (over || focused) Fill(c, box, over ? Hover : CardFocus);
+        if (focused || (over && highContrast_)) Outline(c, box, focused ? OrangeHi : Ink, 2);
+        if (row.changed) Fill(c, {box.x + 2, mid - 9, 3, 18}, OrangeHi);
+        const float source = std::min(box.w * .32f, TextWidth(c, row.source, 14) + 2);
+        const float readout = row.text.empty() ? 0 : std::min(box.w * .34f, TextWidth(c, row.text, 15) + 26);
+        const float right = box.x + box.w - 28;
+        Label(c, {box.x + 11, box.y, box.w - source - readout - 56, box.h}, row.label, 17, row.disabled ? Faint : Ink);
+        Label(c, {right - readout - source, box.y, source, box.h}, row.source, 14, Muted, Align::Right);
+        if (readout > 0) Label(c, {right - readout + 16, box.y, readout - 16, box.h},
+                               row.text, 15, row.changed ? OrangeHi : Ink, Align::Right);
+        if (!row.disabled) {
+            const float x = box.x + box.w - 15;
+            Segment(c, {x,mid - 4}, {x + 4,mid}, OrangeHi);
+            Segment(c, {x + 4,mid}, {x,mid + 4}, OrangeHi);
+            hits_.push_back({box, Target::Link, index});
+        }
+        Fill(c, {box.x + 8, box.y + box.h, box.w - 8, 1}, LineSoft, BackgroundAlpha());
+        return;
+    }
     const bool section = row.type == FMP_SECTION;
     const bool text = row.type == FMP_TEXT;
     const bool interactive = row.Actionable();
@@ -1324,7 +1716,7 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
     if (section) Fill(c, box, Header, BackgroundAlpha());
     if (row.paired && !row.pairStart)
         Fill(c, {box.x - ButtonGap / 2, box.y + 4, 1, box.h - 8}, Line);
-    if (lit || active) Fill(c, target, lit ? Orange : CardFocus);
+    if (lit || active) Fill(c, target, lit ? Hover : CardFocus);
     if (section) Fill(c, {box.x, box.y + 5, 2, box.h - 10}, Orange);
     else if (active || Focused(Target::Row, index) || (hover && highContrast_))
         Outline(c, target, active ? OrangeHi : Ink, 2);
@@ -1335,14 +1727,14 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
     const float textHeight = static_cast<float>(row.labelLines.size()) * LabelLine;
     const float top = box.y + (box.h - row.primaryHeight - static_cast<float>(row.detailLines.size()) * DetailLine) / 2;
     float y = top + (row.stacked ? 0 : (row.primaryHeight - textHeight) / 2);
-    const uint32_t title = lit ? OnOrange : row.disabled || row.inlineValue ? Muted : section ? OrangeHi : Ink;
+    const uint32_t title = row.disabled || row.inlineValue ? Muted : section ? OrangeHi : Ink;
     for (const auto& line : row.labelLines) {
         Label(c, {left, y, row.labelWidth, LabelLine}, line, LabelSize, title);
         y += LabelLine;
     }
     y = top + row.primaryHeight;
     for (const auto& line : row.detailLines) {
-        Label(c, {left, y, box.w - row.labelX - RowInset, DetailLine}, line, DetailSize, lit ? OnOrange : Muted);
+        Label(c, {left, y, box.w - row.labelX - RowInset, DetailLine}, line, DetailSize, Muted);
         y += DetailLine;
     }
     if (row.inlineValue)
@@ -1354,8 +1746,8 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
     case FMP_TOGGLE: {
         const bool on = row.value != 0;
         const Rect control = rail;
-        Fill(c, control, Field);
-        Outline(c, control, row.disabled ? Line : FieldEdge);
+        Fill(c, control, on && !row.disabled ? Orange : Field);
+        Outline(c, control, row.disabled ? Line : on ? OrangeHi : FieldEdge);
         if (on) Check(c, {control.x + CheckSize / 2, center}, 7, row.disabled ? Faint : Ink);
         break;
     }
@@ -1412,7 +1804,8 @@ void Panel::DrawRow(const Canvas& c, const Row& row, Rect box, int index, Point 
         DrawInput(c, row, rail, edit_ == index);
         break;
     case FMP_KEYBIND:
-        Box(c, rail, Field, active ? Orange : FieldEdge);
+        Fill(c, rail, row.disabled ? CardOff : active ? Field : Orange);
+        if (active) Outline(c, rail, Orange, 2);
         Label(c, Inset(rail, 4), active ? row.button : row.text,
               15, row.disabled ? Disabled : active ? OrangeHi : Ink, Align::Center);
         break;
@@ -1557,18 +1950,22 @@ void Panel::ActivateNav(int index) {
 }
 
 void Panel::Dispatch(int index, double value, const wchar_t* text) {
-    if (current_ < 0 || index < 0 || index >= static_cast<int>(rows_.size()) || !rows_[index].Actionable()) return;
+    if (index < 0 || index >= static_cast<int>(rows_.size()) || !rows_[index].Actionable()) return;
     const auto& row = rows_[index];
-    Dispatch(row.type, row.id, value, text);
+    Dispatch(index, row.type, row.id, value, text);
 }
 
-void Panel::Dispatch(uint32_t type, std::string id, double value, const wchar_t* text) {
-    const auto callback = pages_[current_].event;
-    const auto data = pages_[current_].data;
+void Panel::Dispatch(int index, uint32_t type, std::string id, double value, const wchar_t* text) {
+    const auto& route = rows_[index].route;
+    const int owner = current_ == HomePage ? Find(route.mod.c_str(), route.page.c_str()) : current_;
+    if (owner < 0 || !pages_[owner].event) return;
+    const auto callback = pages_[owner].event;
+    const auto data = pages_[owner].data;
     const FmpEvent event{sizeof(FmpEvent), type, id.c_str(), value, text};
     if (type == FMP_TOGGLE) Play(value == 0 ? Sound::SwitchOff : Sound::SwitchOn);
     else Play(Sound::Move);
     dirty_ = true;
+    hits_.clear();
     try {
         callback(data, &event);
     } catch (...) {
@@ -1637,12 +2034,22 @@ std::vector<Panel::Focus> Panel::FocusOrder() const {
         for (int i = 0; i < static_cast<int>(nav_.size()); ++i) order.push_back({Target::Nav, i});
     }
     if (!StandardMod().empty() && !editorFailed_) order.push_back({Target::Editor});
+    if (current_ == HomePage) {
+        order.push_back({Target::Search, 1});
+        order.push_back({Target::Changes, 1});
+    }
     for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
         const Row& row = rows_[i];
+        if (row.link) order.push_back({Target::Link, i});
         if (row.Actionable()) order.push_back({Target::Row, i});
         for (size_t b = 0; b < row.buttons.size(); ++b) {
             if (!row.buttons[b].disabled) order.push_back({Target::Button, i, b});
         }
+    }
+    if (!IsSettings(current_)) {
+        order.push_back({Target::Home});
+        order.push_back({Target::Search});
+        if (Searching()) order.push_back({Target::Changes});
     }
     order.push_back({Target::Settings});
     order.push_back({Target::Close});
@@ -1662,10 +2069,14 @@ void Panel::MoveFocus(int direction) {
         if (next == order.begin()) next = order.end();
         --next;
     }
-    focus_ = *next;
-    if (next->target == Target::Nav) RevealNav(next->index);
-    if (next->target == Target::Row || next->target == Target::Button) {
-        const int line = next->index > 0 && rows_[next->index - 1].pairStart ? next->index - 1 : next->index;
+    SetFocus(*next);
+}
+
+void Panel::SetFocus(Focus item) {
+    focus_ = item;
+    if (item.target == Target::Nav) RevealNav(item.index);
+    if (item.target == Target::Row || item.target == Target::Link || item.target == Target::Button) {
+        const int line = item.index > 0 && rows_[item.index - 1].pairStart ? item.index - 1 : item.index;
         if (line < rowFirst_) rowFirst_ = line;
         float height = 0;
         for (int i = rowFirst_; i <= line; i = NextLine(i)) height += LineHeight(i);
@@ -1677,7 +2088,10 @@ void Panel::MoveFocus(int direction) {
 }
 
 bool Panel::Key(PanelKey key) {
-    if (frame_.w <= 0) return key != PanelKey::Back;
+    // A shortcut can follow the opening key in the same frame, before the first paint.
+    if (frame_.w <= 0 && key != PanelKey::Search && key != PanelKey::Home) return key != PanelKey::Back;
+    if ((key == PanelKey::Search || key == PanelKey::Home || key == PanelKey::Pin) &&
+        (IsEditing() || IsCapturingKey() || picker_ >= 0 || drag_ >= 0 || IsSettings(current_))) return true;
     keyboardFocus_ = true;
     if (IsCapturingKey()) {
         if (key == PanelKey::Back) capture_ = -1;
@@ -1702,12 +2116,30 @@ bool Panel::Key(PanelKey key) {
     if (key == PanelKey::Back) {
         if (drag_ >= 0) CancelDrag();
         else if (IsSettings(current_)) ToggleSettings();
-        else return false;
+        else if (Searching()) {
+            SelectIndex(searchReturn_);
+            rowFirst_ = searchReturnRow_;
+            navFirst_ = searchReturnNav_;
+        } else return false;
         return true;
     }
     if (drag_ >= 0) return true;
+    if (key == PanelKey::Home) { SelectIndex(HomePage); return true; }
+    if (key == PanelKey::Search) { OpenSearch(false); return true; }
     if (navDirty_) RebuildNav();
     if (dirty_) RebuildRows();
+    if (key == PanelKey::Pin) {
+        if (focus_ && (focus_->target == Target::Row || focus_->target == Target::Button || focus_->target == Target::Link))
+            TogglePin(rows_[focus_->index].route);
+        else TogglePin(PageRoute(current_));
+        return true;
+    }
+    if (Searching() && key == PanelKey::Activate && !focus_) return true;
+    if (Searching() && (key == PanelKey::Down || key == PanelKey::Up) && !rows_.empty()) {
+        const int index = focus_ && focus_->target == Target::Link ? focus_->index : 0;
+        SetFocus({Target::Link, std::clamp(index + (key == PanelKey::Down ? 1 : -1), 0, static_cast<int>(rows_.size()) - 1)});
+        return true;
+    }
     if (key == PanelKey::Previous || key == PanelKey::Up) MoveFocus(-1);
     else if (key == PanelKey::Next || key == PanelKey::Down || !focus_) MoveFocus(1);
     else if (key == PanelKey::Activate) {
@@ -1716,7 +2148,15 @@ bool Panel::Key(PanelKey key) {
         case Target::Close: return false;
         case Target::Settings: ToggleSettings(); break;
         case Target::Nav: ActivateNav(item.index); break;
-        case Target::Button: Dispatch(FMP_BUTTON, rows_[item.index].buttons[item.button].id, 0, nullptr); break;
+        case Target::Home: SelectIndex(HomePage); break;
+        case Target::Search: OpenSearch(false); break;
+        case Target::Changes: OpenSearch(!Searching() || !changesOnly_); break;
+        case Target::Link: if (!rows_[item.index].disabled) Follow(rows_[item.index].route); break;
+        case Target::Button: {
+            const auto& button = rows_[item.index].buttons[item.button];
+            if (!button.disabled) Dispatch(item.index, FMP_BUTTON, button.id, 0, nullptr);
+            break;
+        }
         case Target::Row: ActivateRow(item.index); break;
         default: break;
         }
@@ -1846,6 +2286,7 @@ float Panel::LineHeight(int index) const {
 void Panel::Wheel(Point mouse, int direction) {
     if (!frame_.Contains(mouse) || IsEditing() || IsCapturingKey() || drag_ >= 0) return;
     mouse = {(mouse.x - frame_.x) / scale_, (mouse.y - frame_.y) / scale_};
+    hits_.clear();
     if (picker_ >= 0) {
         const int count = static_cast<int>(rows_[picker_].choices.size());
         optionFirst_ = std::clamp(optionFirst_ + direction, 0, std::max(0, count - std::max(1, visibleOptions_)));
@@ -1921,11 +2362,22 @@ bool Panel::Pointer(Point mouse, bool pressed) {
 
     if (!hit) return true;
     const int index = hit->index;
+    if (hit->target == Target::Pin) {
+        TogglePin(index < 0 ? PageRoute(current_) : rows_[index].route);
+        return true;
+    }
+    if (hit->target == Target::Home) { SelectIndex(HomePage); return true; }
+    if (hit->target == Target::Search) {
+        if (!Searching()) OpenSearch(false);
+        return true;
+    }
+    if (hit->target == Target::Changes) { OpenSearch(!Searching() || !changesOnly_); return true; }
+    if (hit->target == Target::Link) { Follow(rows_[index].route); return true; }
     focus_ = Focus{hit->target == Target::Step || hit->target == Target::Segment ? Target::Row : hit->target,
                    index, hit->target == Target::Button ? hit->button : 0};
     if (hit->target == Target::Nav) ActivateNav(index);
     else if (hit->target == Target::Button) {
-        Dispatch(FMP_BUTTON, rows_[index].buttons[hit->button].id, 0, nullptr);
+        Dispatch(index, FMP_BUTTON, rows_[index].buttons[hit->button].id, 0, nullptr);
     } else if (hit->target == Target::Step) {
         Adjust(index, hit->button == 0 ? -1 : 1);
     } else if (hit->target == Target::Segment) {

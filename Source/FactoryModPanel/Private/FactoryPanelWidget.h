@@ -13,6 +13,7 @@ class UFactoryPanelWidget final : public UFGInteractWidget {
 
 public:
     explicit UFactoryPanelWidget(const FObjectInitializer& Initializer);
+    void FocusSearch();
     void ReleaseSlateResources(bool ReleaseChildren) override;
     void OnEscapePressed_Implementation() override;
 
@@ -31,6 +32,7 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UUserWidget> Editor;
     FString ShownMod;
+    FString LastTarget;
     FVector2D LastEditorSize{-1, -1};
     TMap<FString, float> ScrollOffsets;
 };

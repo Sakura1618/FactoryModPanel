@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.1
+
+This is the first public release of the Workbench, cross-mod search and the Changed view. It includes all the features from the 0.3.0 preview below.
+
+- Handle panel shortcuts before gameplay input. Ctrl + F can open search immediately and no longer passes F to dismantle mode. Repeated key presses and matching releases stay with the panel until the key is released.
+- Press Ctrl + F in search to select the existing query.
+- Use neutral gray surfaces, white text and factory orange for selected pages, bookmarks and values. Show the current actions and their bindings on two-level prompts below the panel. The prompts adapt to search, editing, key recording, and the available screen space.
+
+## 0.3.0 (local preview)
+
+- Pin up to 32 controls and links on a shared workbench. Operate controls from multiple mods in place, revisit recent pages and keep unavailable bookmarks for later.
+- Search contributed controls and visible SML settings with **Ctrl + F**. Open a result with **Enter**, pin with **Ctrl + P**, or return to the workbench with **Ctrl + Home**.
+- Filter supported SML settings by differences from their defaults. Compare Boolean and numeric values without exposing string values. Use the original editor to make changes.
+- Scale the fixed-height panel from 85% to 125%, opt into opening the workbench on every shortcut, and use the new navigation and focus cues in 13 languages.
+- Keep the v1–v4 API layouts. Page builders can now be called for search and pinned controls. They should only describe the page and read current state.
+
 ## 0.2.0
 
 - Open the panel with the default **Alt + grave accent**, or record a single key or modifier chord in **Panel settings**. Existing bindings carry over.

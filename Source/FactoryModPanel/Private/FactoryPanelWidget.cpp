@@ -18,6 +18,30 @@
 #include "Widgets/Layout/SScrollBox.h"
 
 namespace {
+// Only jump to unambiguous visible SML captions. Custom editors keep their own layout.
+bool LocateSetting(UWidgetTree* tree, const TSharedPtr<SScrollBox>& scroll, const FString& title) {
+    auto normalize = [](FString value) {
+        value.TrimStartAndEndInline();
+        value.RemoveFromEnd(TEXT(":"));
+        value.RemoveFromEnd(TEXT("："));
+        return value.TrimEnd();
+    };
+    const auto target = normalize(title);
+    UTextBlock* found = nullptr;
+    bool duplicate = false;
+    tree->ForEachWidgetAndDescendants([&](UWidget* widget) {
+        auto* label = Cast<UTextBlock>(widget);
+        if (!label || label->GetFName() != TEXT("NameText") || !label->IsVisible() ||
+            normalize(label->GetText().ToString()) != target) return;
+        if (found && found != label) duplicate = true;
+        found = label;
+    });
+    if (!found || duplicate || !found->GetCachedWidget() || !scroll) return false;
+    found->SetColorAndOpacity(FSlateColor(FLinearColor(FColor(255, 182, 93))));
+    scroll->ScrollDescendantIntoView(found->GetCachedWidget(), false, EDescendantScrollDestination::Center);
+    return true;
+}
+
 // Scope the adjustment to the standard SML row blueprint in this editor instance.
 void FitNativeCheckbox(UWidget* widget) {
     auto* value = Cast<USizeBox>(widget);
@@ -72,6 +96,8 @@ UFactoryPanelWidget::UFactoryPanelWidget(const FObjectInitializer& initializer) 
     SetIsFocusable(true);
     mUseKeyboard = mUseMouse = true;
     mDisablePlayerActions = mDisableBuildGunActions = true;
+    mInputToPassThrough.Reset();
+    mListenForShortcutPressed = false;
     mHideCursorDuringCapture = false;
     mDesiredHorizontalAlignment = HAlign_Fill;
     mDesiredVerticalAlignment = VAlign_Fill;
@@ -86,6 +112,10 @@ TSharedRef<SWidget> UFactoryPanelWidget::RebuildWidget() {
                                 : FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 16);
     SAssignNew(Surface, SFactoryPanel).Font(font);
     return Surface.ToSharedRef();
+}
+
+void UFactoryPanelWidget::FocusSearch() {
+    if (Surface) Surface->FocusSearch();
 }
 
 void UFactoryPanelWidget::NativeConstruct() {
@@ -111,7 +141,9 @@ void UFactoryPanelWidget::OnEscapePressed_Implementation() {
 
 void UFactoryPanelWidget::NativeTick(const FGeometry& geometry, float deltaTime) {
     Super::NativeTick(geometry, deltaTime);
-    const auto mod = Fmp::Runtime::Model().StandardMod();
+    auto& model = Fmp::Runtime::Model();
+    if (Surface) Surface->SyncSearch();
+    const auto mod = model.StandardMod();
     // Page IDs are validated ASCII and the backing std::string is null-terminated.
     if (mod.empty()) {
         if (!ShownMod.IsEmpty()) SetEditor(FString());
@@ -124,6 +156,11 @@ void UFactoryPanelWidget::NativeTick(const FGeometry& geometry, float deltaTime)
             LastEditorSize = size;
             Editor->WidgetTree->ForEachWidgetAndDescendants(FitNativeCheckbox);
         }
+        const auto target = model.NativeTarget();
+        if (!target.empty() && LastTarget != target.data() && size.Y > 0) {
+            LastTarget = target.data();
+            model.NativeLocated(LocateSetting(Editor->WidgetTree, Scroll, LastTarget));
+        }
     }
 }
 
@@ -133,6 +170,7 @@ void UFactoryPanelWidget::SetEditor(const FString& mod) {
     Scroll.Reset();
     Editor = nullptr;
     ShownMod = mod;
+    LastTarget.Empty();
     LastEditorSize = FVector2D(-1, -1);
     auto& model = Fmp::Runtime::Model();
     model.SetEditorFailed(false);

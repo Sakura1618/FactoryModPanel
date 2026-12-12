@@ -33,6 +33,7 @@
 
 #include "PreviewPlatform.h"
 #include "Panel.cpp"
+#include "Workbench.cpp"
 #include "FactoryModPanelClient.h"
 
 namespace {
@@ -509,6 +510,15 @@ void Render(const Scenario& scenario, const std::filesystem::path& out, const st
 std::vector<Scenario> Scenarios() {
     std::vector<Scenario> all;
 
+    Scenario workbench;
+    workbench.name = "00-workbench-zh";
+    workbench.frames = 2;
+    workbench.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) {
+        panel.SetStandardPages({{"Smart", L"Smart!"}, {"AutoSort", L"AutoSort"}});
+        panel.LoadPins(L"Example/monitor/2/sample,Example/monitor/4/interval,FactoryTickWarp/control/6/minutes,FactoryModPanel.SML/Smart");
+        panel.Key(Fmp::PanelKey::Home);
+    };
+    all.push_back(workbench);
     Scenario settings;
     settings.name = "01-settings-zh";
     settings.prepare = [](Panel& panel, Fake&, const Canvas&, int, int) { panel.Select("FactoryModPanel", "display"); };
@@ -696,6 +706,207 @@ void Require(bool test, const char* message) {
     if (!test) throw std::runtime_error(message);
 }
 
+void CheckPrompts(const std::wstring& localization) {
+    using Fmp::PanelKey;
+    struct Sample {
+        float width{}, height{}, bottom{};
+        std::vector<std::wstring> keys;
+        int caps{};
+        static void Color(uint32_t rgb) {
+            Require((rgb >> 16) >= ((rgb >> 8) & 255) && ((rgb >> 8) & 255) >= (rgb & 255),
+                    "panel palette includes a cool tint");
+        }
+    } sample;
+    Canvas canvas{&sample,
+        [](void* p, Rect r, uint32_t color, float) {
+            auto& s = *static_cast<Sample*>(p);
+            Sample::Color(color);
+            if (r.y > s.bottom + .1f && color == 0xe59344) {
+                Require(r.x >= 0 && r.x + r.w <= s.width + .1f && r.y + r.h <= s.height + .1f,
+                        "shortcut cap outside viewport");
+                ++s.caps;
+            }
+        },
+        [](void*, Point, Point, uint32_t color, float) { Sample::Color(color); },
+        [](void* p, Point at, std::wstring_view text, float size, uint32_t color) {
+            Sample::Color(color);
+            auto& s = *static_cast<Sample*>(p);
+            if (at.y > s.bottom) {
+                Require(at.y + size <= s.height + .1f && text.find(L'…') == std::wstring_view::npos,
+                        "truncated shortcut prompt");
+                s.keys.emplace_back(text);
+            }
+        },
+        [](void*, std::wstring_view text, float size) {
+            float w = 0;
+            for (const auto c : text) w += size * (WideChar(c) ? 1.0f : .58f);
+            return Point{w, size};
+        }};
+    Panel panel;
+    Fake fake;
+    panel.Configure(L"", L"en", localization);
+    RegisterPages(panel, fake);
+    panel.OnOpen();
+    panel.Key(PanelKey::Search);
+    Require(panel.Searching(), "Ctrl+F ignored before first paint");
+    panel.Key(PanelKey::Home);
+    panel.shortcutLabel_ = L"Ctrl + Shift + K";
+    panel.languageOverride_.clear();
+    Require(panel.locales_.size() >= 13, "missing localization files");
+    for (const auto& locale : panel.locales_) {
+        panel.SetLanguage(std::wstring(locale.code.begin(), locale.code.end()));
+        for (Point size : {Point{1280,720},Point{1080,2340},Point{2560,1080},Point{3840,2160}}) {
+            for (int percent : {85,100,125}) {
+                panel.scalePercent_ = percent;
+                const auto draw = [&](std::wstring_view check) {
+                    sample = {size.x,size.y,size.y};
+                    panel.Draw(canvas,size.x,size.y,{-100,-100});
+                    sample.bottom = panel.frame_.y + panel.frame_.h;
+                    panel.Draw(canvas,size.x,size.y,{-100,-100});
+                    Require(sample.caps > 0 && sample.keys.size() == static_cast<size_t>(2 * sample.caps) &&
+                            std::find(sample.keys.begin(), sample.keys.end(), check) != sample.keys.end(),
+                            "missing action caption or keycap");
+                };
+                panel.Select("Example","monitor");
+                draw(L"Ctrl + F");
+                panel.Key(PanelKey::Search);
+                draw(L"Ctrl + P");
+                panel.Key(PanelKey::Back);
+                draw(L"Ctrl + Shift + K / Esc");
+                panel.Select("FactoryModPanel","display");
+                draw(L"Ctrl + Shift + K");
+            }
+        }
+    }
+}
+
+void CheckWorkbench() {
+    using Fmp::PanelKey;
+    using Target = Panel::Target;
+    struct Mod {
+        int builds{}, events{};
+        bool available = true, enabled = false;
+        std::string last;
+    };
+    const auto build = [](void* data, const FmpWriter* writer) {
+        auto& mod = *static_cast<Mod*>(data);
+        ++mod.builds;
+        FmpClient::Form form(writer);
+        if (mod.available) form.Toggle("same", L"Enable monitor", mod.enabled);
+        const FmpButton buttons[]{{"once", L"Sample", 0}, {"reset", L"Reset", 1}};
+        form.ButtonRow(L"Actions", buttons, 2);
+        auto secret = MakeRow(FMP_INPUT, "token", L"Do not index this");
+        secret.input_flags = FMP_INPUT_MASKED;
+        secret.text = L"never stored";
+        form.Add(secret);
+        for (int i = 0; i < 24; ++i) form.Text(L"Status");
+        form.Button("last", L"Last control", L"Run");
+    };
+    const auto event = [](void* data, const FmpEvent* e) {
+        auto& mod = *static_cast<Mod*>(data);
+        ++mod.events;
+        mod.last = e->row_id;
+        if (mod.last == "same") mod.enabled = e->value != 0;
+    };
+    const Canvas canvas{nullptr, [](void*, Rect, uint32_t, float){}, [](void*, Point, Point, uint32_t, float){},
+        [](void*, Point, std::wstring_view, float, uint32_t){}, [](void*, std::wstring_view s, float sz) {
+            return Point{static_cast<float>(s.size()) * sz * .5f, sz};
+        }};
+    for (Point size : {Point{1280,720}, Point{2560,1080}, Point{3840,2160}, Point{1080,2340}}) {
+        Panel panel;
+        Mod a, b;
+        panel.Configure(L"", L"en", L"");
+        FmpPage first{sizeof(first), "First", "page", "A", L"Monitor", L"Alpha", nullptr, 0, 0, &a, build, event};
+        FmpPage second{sizeof(second), "Second", "page", "B", L"Monitor", L"Beta", nullptr, 0, 0, &b, build, event};
+        Require(panel.Register(&first) == FMP_OK && panel.Register(&second) == FMP_OK, "workbench registration failed");
+        panel.SetStandardPages({{"Smart", L"Smart!"}});
+        panel.SetNativeReader([] { return std::vector<Fmp::NativeSetting>{
+            {"Smart","Key1",L"管道自动连接",L"Pipe Auto",true,L"0",L"1",true}, {"Smart","Key2",L"HUD X",L"HUD",false}}; });
+        panel.OnOpen();
+        const auto draw = [&] {
+            panel.Draw(canvas, size.x, size.y, {-100,-100});
+            for (const auto& hit : panel.hits_) Require(hit.rect.x >= 0 && hit.rect.y >= 0 &&
+                hit.rect.w > 0 && hit.rect.h > 0 && hit.rect.x + hit.rect.w <= panel.panelWidth_ + .01f &&
+                hit.rect.y + hit.rect.h <= 640, "a click target escaped the frame");
+        };
+        const auto click = [&](Target target, int index) {
+            Rect box;
+            Require(HitOf(panel, target, index, box), "missing workbench target");
+            panel.Pointer(ScreenOf(panel, {box.x + box.w/2, box.y + box.h/2}));
+        };
+        draw();
+        Require(a.builds == 0 && b.builds == 0 && panel.changedCount_ == 1, "idle workbench eagerly built consumer pages");
+        click(Target::Changes, 1); draw();
+        Require(panel.Searching() && panel.rows_.size() == 1 && panel.rows_[0].changed, "incorrect changed-only results");
+        Require(panel.rows_[0].text == L"Off  →  On", "default/current toggle comparison not localized");
+        panel.Key(PanelKey::Pin);
+        panel.Key(PanelKey::Activate); draw();
+        Require(panel.StandardMod() == "Smart" && panel.NativeTarget() == L"管道自动连接", "native deep link lost its caption");
+        click(Target::Pin, -1);
+        panel.Key(PanelKey::Search); draw();
+        const auto builds = a.builds;
+        panel.SetQuery(L"pIpE 管道"); draw();
+        Require(panel.rows_.size() == 1, "multi-word native search failed");
+        panel.SetQuery(L"token"); draw();
+        Require(panel.rows_.empty(), "masked input indexed");
+        panel.Key(PanelKey::Activate);
+        Require(panel.Searching(), "empty query activated a hidden result");
+        panel.SetQuery(L"Alpha reset"); draw();
+        Require(panel.rows_.size() == 1 && panel.rows_[0].route.type == FMP_BUTTON_ROW,
+                "second button missing from search");
+        panel.SetQuery(L"Alpha last"); draw();
+        Require(panel.rows_.size() == 1 && a.builds == builds, "queries must reuse the catalog");
+        panel.Key(PanelKey::Activate); draw();
+        Require(panel.rowFirst_ > 0 && panel.Focused(Target::Row, RowIndex(panel, "last")) && !a.events,
+                "search should reveal a control without running it");
+        panel.Select("First","page"); draw();
+        click(Target::Pin, 0); click(Target::Pin, 1);
+        panel.Select("Second","page"); draw();
+        panel.Key(PanelKey::Next); panel.Key(PanelKey::Pin);
+        Require(panel.pins_.size() == 5, "page, setting, button row or toggle pin missing");
+        const auto before = a.builds;
+        panel.Key(PanelKey::Home); draw(); draw();
+        Require(a.builds == before + 1 && panel.rows_[1].label == L"Enable monitor", "workbench repeated a build");
+        click(Target::Row, 1); draw();
+        Require(a.enabled && !b.enabled && panel.rows_[1].value == 1, "wrong owner or failed live toggle readback");
+        click(Target::Button, 2); draw();
+        Require(a.last == "once" && a.events == 2 && !b.events, "grouped action routed to wrong mod");
+        click(Target::Row, 4); draw();
+        Require(b.enabled && b.events == 1 && panel.Focused(Target::Row,4) == false, "duplicate row ID leaked across pages");
+        panel.Key(PanelKey::Activate); draw();
+        Require(!b.enabled && a.enabled, "focus restoration failed across identical row IDs");
+        a.available = false;
+        panel.Refresh("First","page"); draw();
+        Require(panel.rows_[1].disabled && panel.rows_[1].link, "temporarily missing control still active");
+        a.available = true;
+        panel.Refresh("First","page"); draw();
+        Require(panel.rows_[1].Actionable(), "restored control still missing");
+        Require(panel.Unregister("First","page") == FMP_OK, "unregister failed"); draw();
+        Require(panel.rows_[1].disabled && panel.rows_[2].disabled && a.events == 2, "a stale route remained live");
+        Require(panel.Register(&first) == FMP_OK, "reregister failed"); draw();
+        Require(panel.rows_[1].Actionable(), "reregistration did not restore pin");
+        click(Target::Pin, 1); draw();
+        Require(panel.pins_.size() == 4, "unpin failed");
+        panel.Key(PanelKey::Search); draw();
+        panel.Key(PanelKey::Back); draw();
+        Require(panel.current_ == Panel::HomePage, "search return state not restored");
+        panel.LoadPins(L"First/page/2/same,First/page/2/same,a//2/b,../bad/999/o,Second/page,broken,First/p/1/k");
+        Require(panel.pins_.size() == 2 && panel.pins_[0].Encode() == "First/page/2/same", "pin decoding or dedup failed");
+        panel.Select("FactoryModPanel", "display"); draw();
+        click(Target::Row, RowIndex(panel, "home")); draw();
+        panel.Select("First", "page"); draw();
+        panel.OnClose(); panel.OnOpen(); panel.OnShortcutOpen(); draw();
+        Require(panel.current_ == Panel::HomePage, "workbench-on-shortcut preference lost");
+        for (int scale : {85, 100, 125}) {
+            panel.scalePercent_ = scale;
+            draw();
+            Require(panel.frame_.x > 0 && panel.frame_.y > 0 && panel.frame_.x + panel.frame_.w < size.x &&
+                    panel.frame_.y + panel.frame_.h < size.y, "user scale overflows viewport");
+        }
+        panel.Clear();
+    }
+}
+
 void CheckControls() {
     using Fmp::PanelKey;
     namespace C = FmpClient::Controls;
@@ -750,6 +961,7 @@ void CheckControls() {
         panel.Configure(L"", L"en", L"");
         FmpPage page{sizeof(page), "Probe", "pair", "Probe", L"Probe", L"Controls", nullptr, 0, 0, &values, build, event};
         Require(panel.Register(&page) == FMP_OK, "registration failed");
+        Require(panel.Select("Probe", "pair") == FMP_OK, "open the contributed page");
         panel.OnOpen();
         const auto drawAt = [&](Point viewport) {
             panel.Draw(canvas, viewport.x, viewport.y, {-10, -10});
@@ -934,6 +1146,22 @@ void CheckControls() {
         Require(panel.rows_.empty() && panel.LastFirstRow() == 0, "empty page unexpectedly scrolls");
         drawAt({800, 600});
         draw();
+        page.page_id = "long";
+        page.build = [](void*, const FmpWriter* writer) {
+            const std::wstring label(192, L'界'), detail(320, L'界');
+            auto left = C::Toggle("long", label.c_str(), false);
+            left.description = detail.c_str();
+            FmpClient::Form(writer).Pair(left, C::Toggle("small", L"Short", true));
+        };
+        panel.Register(&page);
+        panel.Select("Probe", "long");
+        Canvas wide = canvas;
+        wide.measure = [](void*, std::wstring_view s, float sz) {
+            return Point{static_cast<float>(s.size()) * sz, sz};
+        };
+        panel.Draw(wide, 1080, 2340, {-10,-10});
+        Require(!panel.rows_[0].pairStart && HitOf(panel, Panel::Target::Row, 0, box),
+                "a tall translated pair must reflow rather than disappear");
     }
 }
 
@@ -941,8 +1169,13 @@ void CheckControls() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--check") {
-        try { CheckControls(); }
+        wchar_t executable[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, executable, MAX_PATH);
+        const auto localeDir = std::filesystem::path(executable).parent_path().parent_path().parent_path() / L"Localization";
+        try { CheckControls(); CheckWorkbench(); CheckPrompts(localeDir.wstring()); }
         catch (const std::exception& error) { std::fprintf(stderr, "%s\n", error.what()); return 1; }
+        std::puts("PASS: neutral palette, localized caption/key pairs, shortcut before first paint, viewport bounds at 85/100/125%");
+        std::puts("PASS: workbench, live cross-mod events, refresh and unregister, pins, private input exclusion, native and control search");
         std::puts("PASS: stable frame, opaque layered dropdowns, shortcut recording and legacy settings, embedded viewport, keyboard, pointer, scrolling, translated text and transparency");
         return 0;
     }
