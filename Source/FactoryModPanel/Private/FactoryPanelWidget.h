@@ -14,6 +14,7 @@ class UFactoryPanelWidget final : public UFGInteractWidget {
 public:
     explicit UFactoryPanelWidget(const FObjectInitializer& Initializer);
     void FocusSearch();
+    void FocusContent();
     void ReleaseSlateResources(bool ReleaseChildren) override;
     void OnEscapePressed_Implementation() override;
 

@@ -106,6 +106,10 @@ UFactoryPanelWidget::UFactoryPanelWidget(const FObjectInitializer& initializer) 
     mSupportsCaching = false;
 }
 
+void UFactoryPanelWidget::FocusContent() {
+    if (Surface) FSlateApplication::Get().SetKeyboardFocus(Surface, EFocusCause::SetDirectly);
+}
+
 TSharedRef<SWidget> UFactoryPanelWidget::RebuildWidget() {
     PanelFont = LoadObject<UFont>(nullptr, TEXT("/Game/FactoryGame/Interface/Font/DescriptionText.DescriptionText"));
     const auto font = PanelFont ? FSlateFontInfo(PanelFont.Get(), 16, TEXT("Regular"))
@@ -121,7 +125,7 @@ void UFactoryPanelWidget::FocusSearch() {
 void UFactoryPanelWidget::NativeConstruct() {
     Super::NativeConstruct();
     Fmp::Runtime::OnConstructed(this);
-    if (Surface) FSlateApplication::Get().SetKeyboardFocus(Surface, EFocusCause::SetDirectly);
+    FocusContent();
 }
 void UFactoryPanelWidget::NativeDestruct() {
     SetEditor(FString());

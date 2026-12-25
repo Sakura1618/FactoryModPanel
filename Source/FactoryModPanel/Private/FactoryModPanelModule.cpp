@@ -1,5 +1,6 @@
 #include "PanelRuntime.h"
 #include "FactoryPanelWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
 #include "AkAudioEvent.h"
 #include "Configuration/ConfigManager.h"
 #include "Configuration/Properties/ConfigPropertyBool.h"
@@ -11,6 +12,8 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "FGBlueprintFunctionLibrary.h"
+#include "FGCharacterPlayer.h"
+#include "Equipment/FGBuildGun.h"
 #include "FGHUD.h"
 #include "FGPhotoModeComponent.h"
 #include "FGPlayerController.h"
@@ -33,6 +36,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFactoryModPanel, Log, All);
 namespace {
 Fmp::Panel Panel;
 TWeakObjectPtr<UFactoryPanelWidget> OpenWidget;
+TWeakObjectPtr<UFactoryPanelWidget> BuildPanel;
+TWeakObjectPtr<UFGInteractWidget> UnderlyingBuildHUD;
+float OriginalBuildOpacity = 1.f;
 bool Ready = false;
 FString DiagnosticPath;
 
@@ -50,6 +56,80 @@ AFGPlayerController* LocalPlayer() {
     return game ? Cast<AFGPlayerController>(game->GetFirstLocalPlayerController()) : nullptr;
 }
 
+bool EditingNativeText(const FSlateApplication& app);
+
+// The game puts the passive build overlay on the same stack as menus.
+// Only a single matching native overlay may remain beneath the panel.
+bool OnlyBuildOverlay(AFGPlayerController* player, UFGGameUI* ui) {
+    const auto stack = ui->GetInteractWidgetStack();
+    if (stack.Num() != 1 || !IsValid(stack[0]) || stack[0]->GetOwningPlayer() != player) return false;
+    auto* character = Cast<AFGCharacterPlayer>(player->GetPawn());
+    if (!IsValid(character) || !character->IsBuildGunEquipped() || !character->IsAliveAndWell() ||
+        character->IsDrivingVehicle() || character->IsInPortal()) return false;
+    auto* tool = character->GetBuildGun();
+    auto* state = IsValid(tool) ? tool->GetCurrentState() : nullptr;
+    if (!IsValid(state) || !state->IsActive() || tool->GetWorld() != player->GetWorld()) return false;
+    const FString type = stack[0]->GetClass()->GetPathName();
+    const bool build = state == tool->GetBuildGunStateFor(EBuildGunState::BGS_BUILD) &&
+        type == TEXT("/Game/FactoryGame/Interface/UI/InGame/BuildMenu/Widget_BuildMode.Widget_BuildMode_C");
+    const bool dismantle = state == tool->GetBuildGunStateFor(EBuildGunState::BGS_DISMANTLE) &&
+        type == TEXT("/Game/FactoryGame/Interface/UI/InGame/Widget_DismantleMode.Widget_DismantleMode_C");
+    if (player->IsInputKeyDown(EKeys::LeftMouseButton) || player->IsInputKeyDown(EKeys::RightMouseButton)) return false;
+    if ((!build && !dismantle) || !FSlateApplication::IsInitialized()) return false;
+    const auto& app = FSlateApplication::Get();
+    auto* viewport = GEngine ? GEngine->GameViewport.Get() : nullptr;
+    return viewport && !viewport->IgnoreInput() && !(viewport->ViewportConsole && viewport->ViewportConsole->ConsoleActive()) &&
+           !app.AnyMenusVisible() && !EditingNativeText(app);
+}
+
+// OpenInteractUI normally replaces the active build widget, which destroys
+// a locked hologram. For this one HUD, display the same panel above the HUD
+// layer and route input exclusively to Slate until it is removed.
+FmpResult OpenOverBuild(AFGPlayerController* player, UFGGameUI* ui) {
+    const auto stack = ui->GetInteractWidgetStack();
+    if (stack.Num() != 1 || !OnlyBuildOverlay(player, ui)) return FMP_NOT_AVAILABLE;
+    auto* panel = CreateWidget<UFactoryPanelWidget>(player, UFactoryPanelWidget::StaticClass());
+    if (!panel) return FMP_NOT_AVAILABLE;
+    UnderlyingBuildHUD = stack[0];
+    BuildPanel = panel;
+    panel->AddToViewport(100);
+    if (!panel->IsInViewport() || OpenWidget.Get() != panel) {
+        BuildPanel.Reset();
+        UnderlyingBuildHUD.Reset();
+        panel->RemoveFromParent();
+        return FMP_NOT_AVAILABLE;
+    }
+    // Suppress just the duplicate build prompts. Do not pop or collapse
+    // the native widget, as that would end the current operation.
+    OriginalBuildOpacity = stack[0]->GetRenderOpacity();
+    stack[0]->SetRenderOpacity(0.f);
+    player->SetShowMouseCursor(true);
+    UWidgetBlueprintLibrary::SetInputMode_UIOnlyEx(player, panel, EMouseLockMode::DoNotLock, true);
+    panel->FocusContent();
+    return FMP_OK;
+}
+
+void FinishBuildPanel(UFactoryPanelWidget* widget) {
+    if (BuildPanel.Get() != widget) return;
+    BuildPanel.Reset();
+    auto* base = UnderlyingBuildHUD.Get();
+    UnderlyingBuildHUD.Reset();
+    if (IsValid(base) && base->GetRenderOpacity() == 0.f) base->SetRenderOpacity(OriginalBuildOpacity);
+    auto* pc = Cast<AFGPlayerController>(widget->GetOwningPlayer());
+    if (!IsValid(pc) || !pc->IsLocalController() || !pc->GetWorld() || pc->GetWorld()->bIsTearingDown) return;
+    auto* ui = pc->GetGameUI();
+    auto stack = ui ? ui->GetInteractWidgetStack() : TArray<UFGInteractWidget*>{};
+    auto* top = stack.IsEmpty() ? nullptr : stack.Last();
+    if (IsValid(top) && top != base) {
+        top->SetInputMode();
+        return;
+    }
+    if (pc->IsPauseMenuOpen() || UFGBlueprintFunctionLibrary::HasActivePopup(pc)) return;
+    pc->SetShowMouseCursor(false);
+    UWidgetBlueprintLibrary::SetInputMode_GameOnly(pc, true);
+    if (IsValid(top)) top->SetInputMode();
+}
+
 bool AllowsGameplayInput(AFGPlayerController* player) {
     if (!player || !player->GetPawn() || player->ShouldShowMouseCursor() ||
         player->IsPauseMenuOpen() || player->IsPlayingIntroSequence() ||
@@ -58,7 +138,7 @@ bool AllowsGameplayInput(AFGPlayerController* player) {
     if (photo && photo->GetIsPhotoModeOn()) return false;
     const auto* hud = Cast<AFGHUD>(player->GetHUD());
     auto* ui = hud ? hud->GetGameUI() : nullptr;
-    return ui && !hud->GetPartialPumpiMode() && !ui->HasActiveInteractWidget();
+    return ui && !hud->GetPartialPumpiMode() && (!ui->HasActiveInteractWidget() || OnlyBuildOverlay(player, ui));
 }
 
 void CollectSettings(UConfigPropertySection* section, const std::string& mod, const FString& path,
@@ -174,6 +254,7 @@ FmpResult OpenPage(const char* mod, const char* id) {
     UpdatePages(player->GetGameInstance());
     const auto selected = Panel.Select(mod, id);
     if (selected != FMP_OK) return selected;
+    if (auto* ui = player->GetGameUI(); ui && ui->HasActiveInteractWidget()) return OpenOverBuild(player, ui);
     CastChecked<AFGHUD>(player->GetHUD())->OpenInteractUI(UFactoryPanelWidget::StaticClass(), player);
     return OpenWidget.IsValid() ? FMP_OK : FMP_NOT_AVAILABLE;
 }
@@ -253,11 +334,21 @@ class FPanelShortcut final : public IInputProcessor {
             (viewport && viewport->ViewportConsole && viewport->ViewportConsole->ConsoleActive()) ||
             UFGBlueprintFunctionLibrary::HasActivePopup(player)) return false;
         const auto stack = ui->GetInteractWidgetStack();
+        if (BuildPanel.Get() == widget)
+            return stack.Num() == 1 && stack[0] == UnderlyingBuildHUD.Get();
         return !stack.IsEmpty() && stack.Last() == widget;
     }
 
 public:
-    void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
+    void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {
+        if (auto* panel = BuildPanel.Get()) {
+            auto* player = Cast<AFGPlayerController>(panel->GetOwningPlayer());
+            auto* ui = IsValid(player) ? player->GetGameUI() : nullptr;
+            const auto stack = ui ? ui->GetInteractWidgetStack() : TArray<UFGInteractWidget*>{};
+            if (!UnderlyingBuildHUD.IsValid() || stack.Num() != 1 || stack[0] != UnderlyingBuildHUD.Get() ||
+                player->IsPauseMenuOpen() || UFGBlueprintFunctionLibrary::HasActivePopup(player)) Fmp::Runtime::Close();
+        }
+    }
     bool HandleKeyDownEvent(FSlateApplication& app, const FKeyEvent& event) override {
         const FKey key = event.GetKey();
         // Keep repeats paired with the original press across Ctrl release, focus
@@ -349,6 +440,11 @@ namespace Fmp::Runtime {
 Panel& Model() { return ::Panel; }
 void Close() {
     if (auto* widget = OpenWidget.Get()) {
+        if (BuildPanel.Get() == widget) {
+            widget->RemoveFromParent();
+            if (OpenWidget.Get() == widget) OnDestructed(widget);
+            return;
+        }
         auto* pc = Cast<AFGPlayerController>(widget->GetOwningPlayer());
         if (auto* ui = pc ? pc->GetGameUI() : nullptr) ui->PopWidget(widget);
     }
@@ -361,6 +457,7 @@ void OnConstructed(UFactoryPanelWidget* widget) {
 void OnDestructed(UFactoryPanelWidget* widget) {
     if (OpenWidget.Get() == widget) {
         OpenWidget.Reset();
+        FinishBuildPanel(widget);
         Model().OnClose();
         Note(TEXT("FactoryModPanel closed."));
     }

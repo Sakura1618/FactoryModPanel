@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- Support Satisfactory 1.2.5.3 (CL 588266) and set this build as the minimum for the Windows client and optional example 0.1.5. SML 3.12.1 is supported.
+
+- Allow the panel to open over a single native construction or dismantle overlay while the matching build gun state is active. Menus, additional interactive widgets, text entry, popups, pause and photo mode still block the shortcut. No public API or key binding changes.
+
 ## 0.3.1
 
 This is the first public release of the Workbench, cross-mod search and the Changed view. It includes all the features from the 0.3.0 preview below.

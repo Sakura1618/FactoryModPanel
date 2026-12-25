@@ -1,9 +1,9 @@
 {
   "FileVersion": 3,
   "Version": 0,
-  "VersionName": "0.3.1",
-  "SemVersion": "0.3.1",
-  "GameVersion": "523335",
+  "VersionName": "0.3.2",
+  "SemVersion": "0.3.2",
+  "GameVersion": ">=588266",
   "FriendlyName": "Factory Mod Panel",
   "Description": "Pin live controls from multiple mods to your workbench. Search pages and settings, spot changes from SML defaults and jump to the original editor.",
   "Category": "Library",

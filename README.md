@@ -31,6 +31,8 @@
 
 ## Controls and appearance
 
+**New in 0.3.2.** Open the panel over the native build or dismantle overlay. Close other menus first. Close the panel to return to the active tool.
+
 The action labels below the panel show which keys work on the current page. **0.3.1** handles panel shortcuts before gameplay, including held keys and releases. Searching with **Ctrl + F** no longer sends **F** to dismantle mode. Normal gameplay input resumes after closing the panel.
 
 | Keys | Action |
@@ -49,9 +51,9 @@ The centered frame keeps a consistent height across pages. **Panel scale** range
 
 ## Compatibility and manual installation
 
-**Satisfactory CL 523335 · SML 3.12.1 · Windows x64**. The package contains Steam and Epic Games Store modules. Gameplay checks used Steam. Install on the clients using the panel. The panel itself has no server requirement. Other mods keep their own requirements. [SML configuration system](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
+**Satisfactory 1.2.5.3 · CL 588266+ · SML 3.12.1 · Windows x64**. The package contains Steam and Epic Games Store modules. The tested build is Steam CL 588266. Later game updates still need verification. Install on the clients using the panel. The panel itself has no server requirement. Other mods keep their own requirements. [SML configuration system](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
 
-For manual installation, use [FactoryModPanel.zip](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanel.zip) from the release. Close the game, move the old plugin folder outside `Mods`, and place the **contents** of `Windows/` under `FactoryGame/Mods/FactoryModPanel/`. The descriptor should be at `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`. The [optional example](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanelExample.zip) goes in its own `FactoryModPanelExample/` folder.
+For manual installation, use [FactoryModPanel.zip](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.2/FactoryModPanel.zip) from the release. Close the game, move the old plugin folder outside `Mods`, and place the **contents** of `Windows/` under `FactoryGame/Mods/FactoryModPanel/`. The descriptor should be at `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`. The [optional example](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.2/FactoryModPanelExample.zip) goes in its own `FactoryModPanelExample/` folder.
 
 For a new translation, copy `Localization/en.ini` to `<language-code>.ini`, set `language.name`, and translate the values. Files use UTF-8 and one `key=value` per line. Missing entries fall back to English. The `[Panel] Language` setting stores the language code or `system` for **Follow game**.
 
@@ -107,7 +109,7 @@ pwsh -File .\build.ps1 -Project 'D:\Modding\Starter\FactoryGame.uproject' -WithE
 
 The script builds the `FactoryEditor` target and invokes Alpakit’s `PackagePlugin -merge` for Windows. If the custom engine is installed in a portable directory, pass `-EngineRoot`. The panel uses the game’s interaction widget stack, Slate input and drawing, and SML’s configuration editor. [Release targets and packaging](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/ReleaseMod.html)
 
-Find the SMR package at `dist/0.3.1/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
+Find the standalone build at `dist/0.3.2/FactoryModPanel.zip`. The build checks the packaged description, each storefront’s module manifest and library, and the translations. It writes SHA-256 hashes for the release and its source snapshot to `build-receipt.json`. An independent checkout can run `tools/Verify-Release.ps1 -Archive <zip> -PluginRoot <plugin directory>`.
 
 To check the controls offline, run `tools\preview\build.cmd`, then `tools\preview\preview.exe --check`. To render a scenario, run `tools\preview\preview.exe <output directory> [scenario filter]`. In game, search the normal game log for `LogFactoryModPanel`; use `-FactoryModPanelConfig="<path>"` to test a separate settings file.
 

@@ -31,6 +31,8 @@
 
 ## 操作与外观
 
+**0.3.2** 支持在原版建造和拆除操作界面打开面板。请先关闭其他菜单。关闭面板会返回原来的操作界面。
+
 面板下方的深色标签显示当前操作，橙色键帽显示对应按键。**0.3.1** 会在游戏操作之前处理面板组合键。按 **Ctrl + F** 搜索时，即使先松开 Ctrl，F 的重复和松开事件也不会触发拆除。关掉面板后重新按 F 即可正常拆除。
 
 | 按键 | 用途 |
@@ -49,9 +51,9 @@
 
 ## 兼容性与手动安装
 
-**《幸福工厂》CL 523335 · SML 3.12.1 · Windows x64**。发布包包含 Steam 和 Epic 两个平台的模块，游戏内验收使用 Steam。只需在使用面板的客户端安装，其他模组的联机依赖仍按各自要求处理。[SML 配置系统](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
+**《幸福工厂》1.2.5.3 · CL 588266+ · SML 3.12.1 · Windows x64**。发布包包含 Steam 和 Epic 两个平台的模块，本次核验基于 Steam CL 588266。后续游戏构建仍需单独验证。只需在使用面板的客户端安装，其他模组的联机依赖仍按各自要求处理。[SML 配置系统](https://docs.ficsit.app/satisfactory-modding/latest/Development/ModLoader/Configuration.html)
 
-手动安装请下载 [FactoryModPanel.zip](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanel.zip)。关闭游戏，将旧版目录移到 `Mods` 之外备份，再把压缩包中 `Windows/` 下的**内容**复制到 `FactoryGame/Mods/FactoryModPanel/`。安装后应能找到 `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`。[可选示例](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.1/FactoryModPanelExample.zip) 请另装到 `FactoryModPanelExample/` 目录。
+手动安装请下载 [FactoryModPanel.zip](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.2/FactoryModPanel.zip)。关闭游戏，将旧版目录移到 `Mods` 之外备份，再把压缩包中 `Windows/` 下的**内容**复制到 `FactoryGame/Mods/FactoryModPanel/`。安装后应能找到 `FactoryGame/Mods/FactoryModPanel/FactoryModPanel.uplugin`。[可选示例](https://github.com/Sakura1618/FactoryModPanel/releases/download/v0.3.2/FactoryModPanelExample.zip) 请另装到 `FactoryModPanelExample/` 目录。
 
 新增翻译时将 `Localization/en.ini` 复制为 `<语言代码>.ini`，填写 `language.name` 并翻译各行。文件采用 UTF-8 的 `key=value` 格式，缺少的文案会回退到英文。`[Panel] Language` 保存语言代码，`system` 表示跟随游戏。
 
@@ -107,7 +109,7 @@ pwsh -File .\build.ps1 -Project 'D:\Modding\Starter\FactoryGame.uproject' -WithE
 
 脚本先编译 `FactoryEditor`，再调用 Alpakit 的 `PackagePlugin -merge` 生成 Windows 发布包。使用便携引擎时可以传入 `-EngineRoot` 指定目录。面板通过游戏的交互窗口栈打开，用 Slate 绘制和接收输入，通过 SML 创建标准配置编辑器。 [发布目标与打包说明](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/ReleaseMod.html)
 
-SMR 发布包位于 `dist/0.3.1/FactoryModPanel.zip`。构建脚本会核对包内简介、Steam 和 Epic 各自的模块清单与 DLL，以及翻译文件。`build-receipt.json` 记录本次源码快照、发布 ZIP 与 DLL 的 SHA-256。独立检出源码后，可运行 `tools/Verify-Release.ps1 -Archive <发布包> -PluginRoot <插件目录>` 复核。
+独立构建的 0.3.2 包位于 `dist/0.3.2/FactoryModPanel.zip`。构建脚本会核对包内简介、Steam 和 Epic 各自的模块清单与 DLL，以及翻译文件。`build-receipt.json` 记录本次源码快照、发布 ZIP 与 DLL 的 SHA-256。独立检出源码后，可运行 `tools/Verify-Release.ps1 -Archive <发布包> -PluginRoot <插件目录>` 复核。
 
 运行 `tools\preview\build.cmd` 和 `tools\preview\preview.exe --check` 可离线验证控件。需要渲染界面时，运行 `tools\preview\preview.exe <输出目录> [场景筛选词]`。调试游戏内面板时，可在游戏日志中查找 `LogFactoryModPanel`，也可通过 `-FactoryModPanelConfig="<路径>"` 指定独立设置文件。
 

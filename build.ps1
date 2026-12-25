@@ -6,6 +6,15 @@ param(
     [switch]$WithExample
 )
 $ErrorActionPreference = 'Stop'
+# When building inside this lab, never compile against a stale game or overwrite a past release.
+$labGuard = Join-Path $PSScriptRoot '../LabRuntime/latest.py'
+$labDev = Test-Path -LiteralPath $labGuard -PathType Leaf
+if ($labDev) {
+    $check = & python -B -X utf8 $labGuard --online --projects
+    if ($LASTEXITCODE -or !$check) { throw 'Current public game build could not be confirmed.' }
+    $activeCL = ($check | ConvertFrom-Json).cl
+    $labOutput = Join-Path $PSScriptRoot ".work/current/$activeCL"
+}
 $projectFile = (Resolve-Path -LiteralPath $Project).Path
 $projectDir = Split-Path -Parent $projectFile
 $association = (Get-Content -LiteralPath $projectFile -Raw | ConvertFrom-Json).EngineAssociation
@@ -32,7 +41,7 @@ $zipPath = Join-Path $work "FactoryModPanel-$versionName-source.zip"
 
 function Get-BuildInputs {
     $rootFiles = '.gitignore','build.ps1','CHANGELOG.md','FactoryModPanel.uplugin','LICENSE','README.md','README.zh-CN.md',
-        'example/FactoryModPanelExample.uplugin','docs/UI设计参考.md','tools/Verify-Release.ps1','tools/preview/build.cmd','tools/preview/preview.cpp','tools/preview/PreviewPlatform.h'
+        'example/FactoryModPanelExample.uplugin','docs/UI设计参考.md','docs/ficsit-app.md','tools/Verify-Release.ps1','tools/preview/build.cmd','tools/preview/preview.cpp','tools/preview/PreviewPlatform.h'
     foreach ($file in $rootFiles) { Get-Item -LiteralPath (Join-Path $PSScriptRoot $file) }
     foreach ($dir in 'Config','Source','Localization','include','example/Config','example/Source','docs/screenshots') {
         Get-ChildItem -Recurse -File -LiteralPath (Join-Path $PSScriptRoot $dir)
@@ -116,7 +125,8 @@ try {
         Packages = @($artifacts)
     }
     $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $work 'build-receipt.json')
-    $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot "dist/$versionName")
+    $dest = if ($labDev) { Join-Path $labOutput $versionName } else { Join-Path $PSScriptRoot "dist/$versionName" }
+    $dist = New-Item -ItemType Directory -Force -Path $dest
     Get-ChildItem -LiteralPath $work -File | Copy-Item -Destination $dist.FullName -Force
     # Keep the original upload path current only after both the build and its checks succeeded.
     $latest = Join-Path $dist.Parent.FullName 'FactoryModPanel.zip'
